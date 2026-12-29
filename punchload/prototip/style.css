@@ -56,6 +56,9 @@ button{all:unset;box-sizing:border-box;cursor:pointer}
 .dot{position:absolute;top:7px;right:26px;width:7px;height:7px;border-radius:50%;background:var(--action)}
 /* screens */
 .screen{position:absolute;inset:0}
+/* A screen is readable from its first picture: a busy phone may hold that picture for a moment. */
+.screen.fadein{animation:risein .22s ease-out}
+@keyframes risein{from{transform:translateY(6px)}to{transform:none}}
 .fadein{animation:fadein .22s ease-out}
 @keyframes fadein{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 .hdr{position:absolute;left:24px;right:24px;top:14px;height:40px;display:flex;align-items:center;gap:12px}
@@ -439,6 +442,8 @@ input.name{-webkit-user-select:text;user-select:text;touch-action:auto}
 .vs-top{position:absolute;left:0;right:0;top:14px;display:flex;justify-content:center;gap:12px}
 .vs-mid{position:absolute;left:0;right:0;top:50%;margin-top:-62px;text-align:center;font:italic 800 104px/104px 'Barlow Condensed',sans-serif;color:#fff;text-shadow:0 0 26px rgba(225,37,43,.95),0 5px 0 #8E1418;animation:vsin .3s .25s cubic-bezier(.2,1.6,.4,1) both}
 @keyframes vsin{from{opacity:0;transform:scale(2.4)}to{opacity:1;transform:scale(1)}}
+.vs-wait{position:absolute;left:50%;top:50%;margin:52px 0 0 -60px;width:120px;height:3px;background:rgba(255,255,255,.18);overflow:hidden}.vs-wait i{position:absolute;inset:0;width:40%;background:var(--action);animation:vswait 1s ease-in-out infinite alternate}
+@keyframes vswait{from{transform:translateX(0)}to{transform:translateX(150%)}}
 .vs-n{position:absolute;bottom:20px;width:43%;display:flex;flex-direction:column;gap:5px}.vs-n .h1{font-size:46px;text-shadow:0 3px 0 rgba(0,0,0,.6)}.vs-n .h1.long{font-size:36px}
 .vs-n.l{left:calc(var(--sl,0px) + 28px);animation:vsl .4s .1s cubic-bezier(.2,.8,.2,1) both}.vs-n.r{right:calc(var(--sr,0px) + 28px);text-align:right;align-items:flex-end;animation:vsr .4s .1s cubic-bezier(.2,.8,.2,1) both}
 .br-slot .small{white-space:nowrap}.br-right .boost .disc{flex:none}
