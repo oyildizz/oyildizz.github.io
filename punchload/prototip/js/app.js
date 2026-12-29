@@ -1,7 +1,7 @@
 // Punchload web prototype: screens, save and flow. All visible text comes from strings.json.
 import {
   T, loadStrings, levelInfo, LEAGUE_COUNT, LEVELS_PER_LEAGUE, OUTFITS, MODELS, GLOVES, WEAPONS, SKILLS, STORE,
-  PASS_TIERS, PASS_POINTS_PER_TIER, passReward, passLook, outfitColors, seasonSet, isCosmetic, OUTFIT_TIERS, SEASON_MAIN, HIT_TINTS, ALBUM_KEYS, GYM_STATS, DAILY, CARDS, CITY_TINTS,
+  TUNE, PASS_TIERS, PASS_POINTS_PER_TIER, passReward, passLook, outfitColors, seasonSet, isCosmetic, OUTFIT_TIERS, SEASON_MAIN, HIT_TINTS, ALBUM_KEYS, GYM_STATS, DAILY, CARDS, CITY_TINTS,
 } from './data.js';
 import { THREE, startLoop, loadCore, manager, Showcase, view, renderer, preloadBody, loadRingAssets } from './engine.js';
 import { Fight, getRing } from './fight.js';
@@ -827,7 +827,7 @@ screens.loss = ({ level, r, gold, lost }) => {
     </div>
     <div class="abs col gap8" style="right:24px;top:24px;width:340px">
       <div class="lbl red">${T('loss.missing')}</div>
-      <div class="small">${T('loss.weak', T('coach.stat.' + weakest), save.stats[weakest], T('loss.weak.lowest'))}</div>
+      <div class="small">${T('loss.weak', T('coach.stat.' + weakest), pts(save.stats[weakest]), T('loss.weak.lowest'))}</div>
       <button class="statrow pressable" data-go="gym" style="height:56px">${ic('dumbbell', 'l')}<div class="grow"><div class="body b6">${T('loss.gym.title', T('coach.stat.' + weakest))}</div><div class="small">${T('loss.gym.note', 1, 1, 2)}</div></div><span class="num">\u203a</span></button>
       <button class="statrow pressable" data-go="gear" style="height:56px">${ic('glove', 'l')}<div class="grow"><div class="body b6">${T('loss.gear.open.title')}</div><div class="small">${T('loss.gear.open.note')}</div></div><span class="num">\u203a</span></button>
       <div class="small" style="margin-top:4px">${T(L.type === 'crowd' ? 'brief.coach.crowd' : 'brief.coach.' + L.type)}</div>
@@ -1172,68 +1172,78 @@ async function enterRoom(gym) {
   await gymRoom.open(gym, save.model, { tint: save.model === 'Mannequin' ? outfitColor() : null, glove: (passLook(save) || { glove: glove.color }).glove });
   return gymRoom;
 }
-screens.gym = async ({ gym = 'neighborhood', picked = [] } = {}) => {
+// The coach's plan: every day one stat, the weakest when the day starts, trains COACH_BONUS faster in every gym.
+const COACH_BONUS = 0.2;
+function coachStat() {
+  const d = today();
+  if (!save.coach || save.coach.day !== d) {
+    const low = Math.min(...GYM_STATS.map((st) => save.stats[st])), weak = GYM_STATS.filter((st) => save.stats[st] === low);
+    save.coach = { day: d, stat: weak[Math.floor(Date.parse(d) / 864e5) % weak.length] }; persist();
+  }
+  return save.coach.stat;
+}
+const tenth = (v) => Math.round(v * 10) / 10;
+const pts = (v) => String(tenth(v)).replace('.', ',');
+// Gain of one session before the mini game: the gym, its equipment (Pro) and the coach's plan.
+const gymGain = (g, st, mult = 1) => tenth(g.gain * mult * (g.id === 'pro' ? 1 + gymGearLv(st) * GEAR_STEP : 1) * (coachStat() === st ? 1 + COACH_BONUS : 1));
+// What a point does in a fight of this prototype, in percent (see fight.js).
+const STAT_FX = { power: 4, stamina: 600 / TUNE.playerHp, speed: 2, agility: 1.5, accuracy: 4 };
+const fxText = (st, v) => T('gym.fx.' + st + '.value', pts(STAT_FX[st] * v));
+screens.gym = async ({ gym = 'neighborhood', picked = null } = {}) => {
   backdrop('none'); tickEnergy();
-  const G = GYMS.find((g) => g.id === gym) || GYMS[0];
-  const open = gymOpen(G);
-  const ready = open && picked.length === G.pick;
-  const hint = !open ? T('gym.view.only', T('gym.option.locked', G.at)) : G.pick === 2 ? T('gym.hint.pick.two', picked.length) : T('gym.hint.pick.one');
-  const row = (st) => {
-    const on = picked.includes(st);
-    let gear = '';
-    if (gym === 'pro') {
-      const lv = gymGearLv(st);
-      gear = lv >= GEAR_MAX ? `<span class="lbl reward-t" style="font-size:11px">${T('gym.gear.max')}</span>`
-        : `<button class="chip pressable gup ${open && save.gold >= GEAR_COST[lv] ? '' : 'off'}" data-up="${st}"><span class="lbl" style="font-size:11px">${T('gym.gear.upgrade')}</span><span class="gold row">${ic('coin')}</span><span class="small tab" style="color:var(--text)">${fmt(GEAR_COST[lv])}</span></button>`;
-      gear = `<span class="small tab" style="width:44px">${T('gym.gear.level', lv, GEAR_MAX)}</span>${gear}`;
-    }
-    return `<button class="statrow gymrow ${on ? 'on' : ''}" data-s="${st}">
-      <div class="col" style="width:118px;align-items:flex-start"><span class="lbl">${T('gym.stat.' + st)}</span><span class="small" style="margin-top:2px">${gearName(gym, st)}</span></div>
-      <span class="num tab" style="width:30px;text-align:right">${save.stats[st]}</span><span class="ml-auto row gap8">${gear}</span></button>`;
+  const G = GYMS.find((g) => g.id === gym) || GYMS[0], open = gymOpen(G), coach = coachStat();
+  // Opens with the coach's stat (and the weakest other one) picked, so there is always something to press.
+  const pick = picked && picked.length === G.pick ? picked
+    : [coach, ...GYM_STATS.filter((s) => s !== coach).sort((a, b) => save.stats[a] - save.stats[b])].slice(0, G.pick);
+  const st = pick[pick.length - 1], gear = gym === 'pro', poor = save.energy < G.cost;
+  const row = (s) => {
+    const now = save.stats[s], next = now + gymGain(G, s);
+    return `<div class="gstat"><div class="row"><span class="lbl">${T('gym.stat.' + s)}</span><span class="num ml-auto">${pts(now)}${open ? ` <em>\u2192</em> <b>${pts(next)}</b>` : ''}</span></div>
+      <div class="row small"><span>${T('gym.fx.' + s)}</span><span class="ml-auto">${fxText(s, now)}${open ? ` \u2192 <b class="gold">${fxText(s, next)}</b>` : ''}</span></div></div>`;
   };
+  const lv = gymGearLv(st), cost = GEAR_COST[lv];
+  const machine = !gear ? '' : `<div class="machine row"><div class="col"><span class="small">${T('gym.gear.level', lv, GEAR_MAX)} \u00b7 ${T('gym.fx.power.value', Math.round(lv * GEAR_STEP * 100))}</span><span class="pips">${[1, 2, 3].map((i) => `<i class="${i <= lv ? 'on' : ''}"></i>`).join('')}</span></div>
+      ${lv >= GEAR_MAX ? `<span class="lbl gold ml-auto">${T('gym.gear.max')}</span>` : `<button class="chip pressable ml-auto ${open && save.gold >= cost ? '' : 'off'}" id="gup"><span class="lbl">${T('gym.gear.upgrade')}</span><span class="gold row">${ic('coin')}</span><span class="b6 tab">${fmt(cost)}</span></button>`}</div>`;
+  const plan = pick.includes(coach);
   mount(`${header(T('gym.title'), wallet())}
-    <div class="abs row gap6" style="left:calc(24px + var(--sl));bottom:16px">${GYMS.map((g) => `<button class="gymtab pressable ${g.id === gym ? 'on' : ''} ${gymOpen(g) ? '' : 'locked'}" data-gym="${g.id}"><span class="num" style="font-size:17px">${T(g.title)}</span><span class="small">${gymOpen(g) ? T('gym.option.cost', g.cost) : T('gym.option.locked', g.at)}</span></button>`).join('')}</div>
-    <div class="abs col gap6 gympanel" style="right:calc(18px + var(--sr));top:58px;width:${Math.min(400, S.W * 0.47)}px">
-      <div class="small">${hint}</div>
-      ${GYM_STATS.map(row).join('')}
-      ${gym === 'pro' ? `<div class="small">${T('gym.gear.hint')}</div>` : ''}
-      <div class="row gap8" style="margin-top:2px">
-        <button class="btn grow ${ready && save.energy >= G.cost ? '' : 'dis'}" id="train"><span class="num">${T('gym.button.train')}</span><span class="lbl row gap4" style="color:#fff">${ic('bolt')}${G.cost}</span></button>
-        <button class="btn ghost ${ready && save.energy >= G.cost ? '' : 'dis'}" id="auto" style="width:150px"><span class="num" style="font-size:18px">${T('gym.button.auto')}</span></button>
-      </div>
-    </div>`);
+    <div class="geartabs gymtabs">${GYMS.map((g) => `<button class="${g.id === gym ? 'on' : ''}" data-gym="${g.id}">${gymOpen(g) ? '' : ic('lock')}<span class="lbl">${T('gym.tab.' + g.id)}</span></button>`).join('')}</div>
+    <div class="gymname"><div class="tagchip ${plan ? 'eq' : 'dim'}">${T('gym.coach.today', T('gym.stat.' + coach), COACH_BONUS * 100)}</div><div class="h1">${gearName(gym, st)}</div></div>
+    <div class="gearpanel gym ${G.pick > 1 ? 'two' : ''}">
+      <div class="gstats">${pick.map(row).join('')}</div>
+      ${machine}
+      ${G.pick > 1 ? `<div class="small">${T('gym.pick.two')}</div>` : ''}
+      ${open ? `<div class="gymgo"><button class="btn ${poor ? 'poor' : ''}" id="train"><span class="num">${T('gym.button.train')}</span><span class="row gap4">${ic('bolt')}<span class="num">${G.cost}</span></span></button>
+        <button class="btn ghost" id="auto"><span class="lbl">${T('gym.button.auto.short')}</span><span class="small">x1,0</span></button></div>`
+    : `<button class="btn center dis">${ic('lock')}<span class="num" style="font-size:18px">${T('gym.option.locked', G.at)}</span></button>`}
+    </div>
+    <div class="gearshelf gymshelf">${GYM_STATS.map((s) => `<button class="shelfcard ${pick.includes(s) ? 'on' : ''}" data-s="${s}">${s === coach ? `<span class="tagchip eq">${T('gym.coach.tag')}</span>` : ''}
+      <span class="big num">${pts(save.stats[s])}</span><span class="lbl">${T('gym.stat.' + s)}</span><span class="small">${T('gym.fx.' + s)}</span></button>`).join('')}</div>`, 'gymscreen');
   on('#back', 'click', () => go('lobby'));
   on('[data-gym]', 'click', (e, el) => go('gym', { gym: el.dataset.gym }));
   on('[data-s]', 'click', (e, el) => {
-    const st = el.dataset.s;
-    let next = picked.includes(st) ? picked.filter((x) => x !== st) : [...picked, st];
-    if (next.length > G.pick) next = next.slice(-G.pick);
-    go('gym', { gym, picked: next });
+    const s = el.dataset.s;
+    // The tapped stat becomes the last pick; with two picks the older one drops out.
+    go('gym', { gym, picked: [...pick.filter((x) => x !== s), s].slice(-G.pick) });
   });
-  on('[data-up]', 'click', (e, el) => {
-    e.stopPropagation();
-    const st = el.dataset.up, lv = gymGearLv(st);
+  on('#gup', 'click', () => {
     if (!open) { toast(T('gym.gear.locked')); return; }
-    if (lv >= GEAR_MAX) return;
-    if (save.gold < GEAR_COST[lv]) { toast(T('gym.gear.no_gold')); return; }
-    save.gold -= GEAR_COST[lv]; save.gymGear = { ...(save.gymGear || {}), [st]: lv + 1 }; persist(); sfx.coin();
-    toast(T('gym.gear.done', gearName(gym, st), lv + 1, (lv + 1) * GEAR_STEP * 100));
-    go('gym', { gym, picked });
+    if (save.gold < cost) { toast(T('gear.need_gold', fmt(cost - save.gold))); return; }
+    save.gold -= cost; save.gymGear = { ...(save.gymGear || {}), [st]: lv + 1 }; persist(); sfx.coin();
+    toast(T('gym.gear.done', gearName(gym, st), lv + 1, Math.round((lv + 1) * GEAR_STEP * 100)));
+    go('gym', { gym, picked: pick });
   });
   const start = (auto) => {
-    if (!ready) return;
     if (save.energy < G.cost) { noEnergy(); return; }
     if (save.energy >= save.energyMax) save.energyAt = Date.now();
     save.energy -= G.cost; persist();
-    go('training', { gym, stats: picked, auto });
+    go('training', { gym, stats: pick, auto });
   };
   on('#train', 'click', () => start(false));
   on('#auto', 'click', () => start(true));
   const room = await enterRoom(gym);
   if (current !== 'gym') return;
   room.activate();
-  if (picked.length) room.goTo(drillFor(picked[picked.length - 1]), true);
-  else { room.overview(); }
+  room.goTo(drillFor(st), true);
 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -1321,9 +1331,8 @@ screens.training = async ({ gym, stats, auto }) => {
       mult = multiplier(d.quality); perfects = d.perfects;
     }
     room.stopDrill();
-    const gearK = gym === 'pro' ? 1 + gymGearLv(st) * GEAR_STEP : 1;
-    const gain = Math.max(1, Math.round(G.gain * mult * gearK));
-    save.stats[st] += gain; gains.push([st, gain, mult, perfects]);
+    const gain = gymGain(G, st, mult);
+    save.stats[st] = tenth(save.stats[st] + gain); gains.push([st, gain, mult, perfects]);
     persist();
   }
   task('gym'); persist(); sfx.win();
@@ -1331,11 +1340,11 @@ screens.training = async ({ gym, stats, auto }) => {
   const best = Math.max(...gains.map((g) => g[2]));
   const title = auto ? T('drill.result.title') : best >= 1.25 ? T('drill.result.great') : best >= 1.12 ? T('drill.result.good') : T('drill.result.warm');
   dr.innerHTML = `<div class="drill-res card acc"><div class="lbl red">${T('drill.result.title')}</div><div class="h1" style="font-size:36px;margin-top:4px">${title}</div>
-    ${gains.map(([st, g, m, p]) => `<div class="row gap10" style="margin-top:10px"><span class="num" style="font-size:24px">${T('gym.result.gain', T('gym.stat.' + st), g)}</span><span class="small ml-auto">${T('gym.result.mult', m.toFixed(2).replace('.', ','))}${!auto && p ? ' \u00b7 ' + T('drill.grade.perfect').replace('!', '') + ' ' + p : ''}</span></div>`).join('')}
+    ${gains.map(([st, g, m, p]) => `<div class="row gap10" style="margin-top:10px"><span class="num" style="font-size:24px">${T('gym.result.gain', T('gym.stat.' + st), pts(g))}</span>${st === coachStat() ? `<span class="tagchip eq">${T('gym.coach.tag')}</span>` : ''}<span class="small ml-auto">${T('gym.result.mult', m.toFixed(2).replace('.', ','))}${!auto && p ? ' \u00b7 ' + T('drill.grade.perfect').replace('!', '') + ' ' + p : ''}</span></div>`).join('')}
     <div class="small" style="margin-top:14px">${T('drill.result.tap')}</div></div>`;
   room.fighter.oneShot('Mx_Victory', { from: 0, speed: 1, hold: 2.5, fade: 0.25 });
   await sleep(400);
-  dr.addEventListener('pointerdown', () => go('gym', { gym }), { once: true });
+  dr.addEventListener('pointerdown', () => go('gym', { gym, picked: stats }), { once: true });
 };
 
 // ---------- settings ----------

@@ -46,7 +46,7 @@ const concreteTex = (base, seed) => canvasTex(512, 512, (c, w, h) => {
   speckle(c, w, h, 9000, 0.12, seed);
   const r = rng(seed + 1);
   for (let i = 0; i < 14; i++) {
-    const g = c.createRadialGradient(r() * w, r() * h, 2, r() * w, r() * h, 60 + r() * 90);
+    const x = r() * w, y = r() * h, g = c.createRadialGradient(x, y, 2, x, y, 60 + r() * 90);
     g.addColorStop(0, 'rgba(0,0,0,.22)'); g.addColorStop(1, 'rgba(0,0,0,0)');
     c.fillStyle = g; c.fillRect(0, 0, w, h);
   }
@@ -80,12 +80,60 @@ const std = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, rough
 function box(w, h, d, mat, x, y, z) { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true; return m; }
 function cyl(r, h, mat, x, y, z, seg = 20) { const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, seg), mat); m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true; return m; }
 
-// Theme per gym.
+function plane(w, h, mat, x, y, z, ry = Math.PI) { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat); m.position.set(x, y, z); m.rotation.y = ry; m.receiveShadow = true; return m; }
+const glow = (color, k = 1) => new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(k) });
+// Fight poster: two big lines over a red or gold block, with a fighter silhouette cut from simple shapes.
+const posterTex = (big, small, bg, accent, seed) => canvasTex(512, 720, (c, w, h) => {
+  c.fillStyle = bg; c.fillRect(0, 0, w, h);
+  c.fillStyle = accent; c.beginPath(); c.moveTo(0, h * 0.62); c.lineTo(w, h * 0.5); c.lineTo(w, h * 0.78); c.lineTo(0, h * 0.86); c.fill();
+  c.fillStyle = 'rgba(0,0,0,.55)';
+  for (const [x, k] of [[w * 0.32, 1], [w * 0.7, -1]]) {
+    c.beginPath(); c.arc(x, h * 0.2, 44, 0, 7); c.fill();
+    c.beginPath(); c.moveTo(x - 86, h * 0.33); c.quadraticCurveTo(x, h * 0.24, x + 86, h * 0.33); c.lineTo(x + 58, h * 0.62); c.lineTo(x - 58, h * 0.62); c.fill();
+    c.beginPath(); c.arc(x + 74 * k, h * 0.27, 34, 0, 7); c.fill();
+  }
+  c.fillStyle = '#F4F4F6'; c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.font = 'italic 800 128px "Barlow Condensed", sans-serif'; c.fillText(big, w / 2, h * 0.69);
+  c.font = 'italic 800 54px "Barlow Condensed", sans-serif'; c.fillText(small, w / 2, h * 0.92);
+  speckle(c, w, h, 3500, 0.12, seed);
+  c.strokeStyle = 'rgba(0,0,0,.25)'; c.lineWidth = 2;
+  for (const y of [h / 3, h * 2 / 3]) { c.beginPath(); c.moveTo(0, y); c.lineTo(w, y + 4); c.stroke(); }
+});
+// Lit letters on nothing: the sign glows on the wall itself.
+const neonTex = (text, color) => canvasTex(1024, 256, (c, w, h) => {
+  c.font = 'italic 800 170px "Barlow Condensed", sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.shadowColor = color; c.fillStyle = color;
+  for (const blur of [60, 30, 12]) { c.shadowBlur = blur; c.fillText(text, w / 2, h / 2); }
+  c.shadowBlur = 0; c.fillStyle = '#fff4ee'; c.fillText(text, w / 2, h / 2);
+});
+const lockerTex = () => canvasTex(256, 512, (c, w, h) => {
+  c.fillStyle = '#5b1a1c'; c.fillRect(0, 0, w, h);
+  c.strokeStyle = '#1d0a0b'; c.lineWidth = 8; c.strokeRect(4, 4, w - 8, h - 8);
+  c.fillStyle = '#1d0a0b'; for (let i = 0; i < 5; i++) { c.fillRect(70, 60 + i * 18, 116, 7); c.fillRect(70, 400 + i * 18, 116, 7); }
+  c.fillStyle = '#b9b9c2'; c.fillRect(206, 236, 14, 52);
+  speckle(c, w, h, 2600, 0.16, 9);
+});
+
+// Theme per gym. One accent colour each; everything else stays near black so the fighter reads first.
 const THEMES = {
-  neighborhood: { wall: 'brick', floor: '#3a3532', stripe: 0xC9761E, bag: 0xA8262A, light: 0xffe3b8, ambient: 0.5, ropeColor: 0xE8B04B, mat: 0x23415e, sign: ['MAHALLE', 'SALONU'] },
-  pro: { wall: 'panel', floor: 'rubber', stripe: 0xE1252B, bag: 0x1c1c21, light: 0xf2f4ff, ambient: 0.6, ropeColor: 0xE1252B, mat: 0x1d1d22, sign: ['PRO', 'SALON'] },
-  camp: { wall: 'dark', floor: 'rubber', stripe: 0xE8B04B, bag: 0x7a1b1e, light: 0xfff0d8, ambient: 0.4, ropeColor: 0xE8B04B, mat: 0x2a2208, sign: ['ŞAMPİYON', 'KAMPI'] },
+  neighborhood: { wall: 'brick', floor: '#4a4541', accent: 0xE1252B, bag: 0x8f2226, light: 0xffd2a0, ambient: 0.55, rim: 0xff5a30, ropeColor: 0xE8B04B, mat: 0x23415e, sign: 'MAHALLE', neon: '#ff3b30', key: 150 },
+  pro: { wall: 'panel', floor: 'rubber', accent: 0xE1252B, bag: 0x1c1c21, light: 0xe8eeff, ambient: 0.75, rim: 0xff2a2a, ropeColor: 0xE1252B, mat: 0x5a1114, sign: 'PRO', neon: '#ff2a34', key: 170 },
+  camp: { wall: 'dark', floor: 'rubber', accent: 0xE8B04B, bag: 0x7a1b1e, light: 0xffe6bd, ambient: 0.55, rim: 0xE8B04B, ropeColor: 0xE8B04B, mat: 0x4a3a12, sign: 'ŞAMPİYON', neon: '#ffb640', key: 170 },
 };
+const HALF_W = 8, BACK = 5.6, HEIGHT = 4.6;
+
+// A soft studio around the props, so metal and leather have something to reflect.
+let envMap = null;
+function studio() {
+  if (envMap) return envMap;
+  const sc = new THREE.Scene();
+  sc.add(new THREE.Mesh(new THREE.BoxGeometry(20, 10, 20), new THREE.MeshBasicMaterial({ color: 0x0c0c10, side: THREE.BackSide })));
+  for (const [x, y, z, w, d, k] of [[0, 4.8, 0, 8, 3, 9], [-9, 2, 0, 0.2, 6, 3], [9, 2, 2, 0.2, 5, 2]]) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, w < 1 ? 5 : 0.1, d), glow(0xffffff, k)); m.position.set(x, y, z); sc.add(m);
+  }
+  const pm = new THREE.PMREMGenerator(renderer); envMap = pm.fromScene(sc, 0.05).texture; pm.dispose();
+  return envMap;
+}
 
 class Bag {
   constructor(color, leather, x, z, top = 3.8) {
@@ -207,93 +255,157 @@ export class GymRoom {
     const leather = await loadTex('./img/Leather025_c.jpg', true, 2);
     const metal = std(0x9a9aa3, { metalness: 0.85, roughness: 0.3 });
     this.scene.background = new THREE.Color(0x050506);
-    this.scene.fog = new THREE.Fog(0x050506, 12, 26);
-    // Lights.
-    g.add(new THREE.HemisphereLight(th.light, 0x140a08, th.ambient));
-    const key = new THREE.SpotLight(th.light, 140, 18, Math.PI / 3, 0.5, 1.5);
-    key.position.set(0, 4.6, -0.5); key.target.position.set(0, 0, 2.4); key.castShadow = true;
-    key.shadow.mapSize.set(1024, 1024); key.shadow.bias = -0.0005;
+    this.scene.fog = new THREE.Fog(0x050506, 9, 24);
+    this.scene.environment = studio(); this.scene.environmentIntensity = 0.45;
+    // Lights: a key over the stations, two pools beside it and a coloured rim from the back corner.
+    g.add(new THREE.HemisphereLight(th.light, 0x1a0d0a, th.ambient));
+    const key = new THREE.SpotLight(th.light, th.key, 18, Math.PI / 2.7, 0.7, 1.5);
+    key.position.set(0.6, 4.4, -1.6); key.target.position.set(0, 0, 2.6); key.castShadow = true;
+    key.shadow.mapSize.set(1024, 1024); key.shadow.bias = -0.0005; key.shadow.normalBias = 0.02;
     g.add(key, key.target);
-    for (const x of [-3.6, 0, 3.6]) {
-      const l = new THREE.PointLight(th.light, 9, 9, 1.6); l.position.set(x, 3.6, 2.2); g.add(l);
-      const tube = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.05, 0.12), new THREE.MeshBasicMaterial({ color: new THREE.Color(th.light).multiplyScalar(1.4) }));
-      tube.position.set(x, 3.95, 2.2); g.add(tube);
-    }
-    const rim = new THREE.DirectionalLight(kind === 'camp' ? 0xE8B04B : 0xff2a2a, kind === 'neighborhood' ? 0.6 : 1.2);
-    rim.position.set(-4, 3, 6); g.add(rim);
-    // Shell: floor, back wall, side walls, ceiling.
-    const floorMat = th.floor === 'rubber' ? std(0xffffff, { map: rubberTex(), roughness: 0.9 }) : std(0xffffff, { map: concreteTex(th.floor, 21), roughness: 0.95 });
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(13, 10), floorMat); floor.rotation.x = -Math.PI / 2; floor.position.set(0, 0, 0.5); floor.receiveShadow = true; g.add(floor);
-    const wallMat = th.wall === 'brick' ? std(0xffffff, { map: brickTex(), roughness: 0.92 })
-      : th.wall === 'panel' ? std(0xffffff, { map: panelTex('#2b2c31', '#1c1d21'), roughness: 0.8 })
-        : std(0xffffff, { map: concreteTex('#141416', 31), roughness: 0.95 });
-    const back = new THREE.Mesh(new THREE.PlaneGeometry(13, 4.4), wallMat); back.position.set(0, 2.2, 4.6); back.rotation.y = Math.PI; back.receiveShadow = true; g.add(back);
+    const rim = new THREE.DirectionalLight(th.rim, 1.3); rim.position.set(-5, 3.4, 7); g.add(rim);
+    for (const x of [-4.4, 0.2, 4.6]) this.lamp(g, th, metal, x);
+    // Shell.
+    const rubber = th.floor === 'rubber';
+    const floorMat = rubber ? std(0xb8b8c0, { map: rubberTex(), roughness: 0.62 }) : std(0xffffff, { map: concreteTex(th.floor, 21), roughness: 0.7 });
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(HALF_W * 2, 12), floorMat); floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; g.add(floor);
+    const wallMat = th.wall === 'brick' ? std(0x6f625e, { map: brickTex(), roughness: 0.92 })
+      : th.wall === 'panel' ? std(0xffffff, { map: panelTex('#26272c', '#141518'), roughness: 0.6 })
+        : std(0xffffff, { map: concreteTex('#1d1c20', 31), roughness: 0.85 });
+    const band = std(th.wall === 'brick' ? 0x17110f : 0x101013, { roughness: 0.6 });
+    g.add(plane(HALF_W * 2, HEIGHT, wallMat, 0, HEIGHT / 2, BACK));
+    g.add(box(HALF_W * 2, 1.15, 0.05, band, 0, 0.575, BACK - 0.03), box(HALF_W * 2, 0.05, 0.07, std(th.accent, { roughness: 0.5 }), 0, 1.17, BACK - 0.04));
     for (const sx of [-1, 1]) {
-      const side = new THREE.Mesh(new THREE.PlaneGeometry(10, 4.4), wallMat.clone()); side.position.set(sx * 6.4, 2.2, 0.5); side.rotation.y = -sx * Math.PI / 2; side.receiveShadow = true; g.add(side);
+      g.add(plane(12, HEIGHT, wallMat, sx * HALF_W, HEIGHT / 2, 0, -sx * Math.PI / 2));
+      g.add(box(0.05, 1.15, 12, band, sx * (HALF_W - 0.03), 0.575, 0));
     }
-    const ceil = new THREE.Mesh(new THREE.PlaneGeometry(13, 10), std(0x0b0b0d)); ceil.rotation.x = Math.PI / 2; ceil.position.set(0, 4.0, 0.5); g.add(ceil);
-    // Stripe on the back wall and a sign.
-    const stripe = new THREE.Mesh(new THREE.PlaneGeometry(13, 0.32), new THREE.MeshStandardMaterial({ color: th.stripe, roughness: 0.6 }));
-    stripe.position.set(0, 1.55, 4.58); stripe.rotation.y = Math.PI; g.add(stripe);
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 0.65), new THREE.MeshBasicMaterial({ map: textTex([th.sign.join(' ')], { size: 130, accent: kind === 'camp' ? '#E8B04B' : '#E1252B' }) }));
-    sign.position.set(-0.7, 2.95, 4.55); sign.rotation.y = Math.PI; g.add(sign);
+    const ceil = new THREE.Mesh(new THREE.PlaneGeometry(HALF_W * 2, 12), std(0x0b0b0d)); ceil.rotation.x = Math.PI / 2; ceil.position.y = HEIGHT; g.add(ceil);
+    for (const z of [0.4, 3.6]) g.add(box(HALF_W * 2, 0.22, 0.16, std(0x17171b, { metalness: 0.5, roughness: 0.5 }), 0, HEIGHT - 0.3, z));
+    // The rail the bags hang from.
+    g.add(box(HALF_W * 2, 0.1, 0.1, metal, 0, 3.85, STATIONS.bag.pos[1]));
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 0.85), new THREE.MeshBasicMaterial({ map: neonTex(th.sign, th.neon), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+    sign.position.set(kind === 'camp' ? 1.2 : 1.4, 2.55, BACK - 0.08); sign.rotation.y = Math.PI; g.add(sign);
+    const spill = new THREE.PointLight(new THREE.Color(th.neon), 9, 5, 1.6); spill.position.set(1.4, 2.5, BACK - 0.9); g.add(spill);
     // Station props.
     this.bag = new Bag(th.bag, leather, STATIONS.bag.pos[0] - 0.62, STATIONS.bag.pos[1]);
     g.add(this.bag.pivot);
     this.extraBags = [];
-    for (const [x, z, c] of kind === 'pro' ? [[-5.2, 3.6, 0x1c1c21], [4.9, 3.7, 0x1c1c21]] : [[-5.2, 3.6, th.bag], [5.0, 3.8, 0x232327]]) {
+    for (const [x, z, c] of kind === 'pro' ? [[-5.4, 4.3, 0x1c1c21], [-6.7, 4.3, 0x7a1b1e], [-4.1, 4.3, 0x1c1c21]] : [[-5.4, 4.2, kind === 'camp' ? 0x1c1c21 : 0x3a2a22]]) {
       const b = new Bag(c, leather, x, z); g.add(b.pivot); this.extraBags.push(b);
     }
     this.rope = new Rope(th.ropeColor); g.add(this.rope.group);
-    const mat = box(0.95, 0.03, 2.1, std(th.mat, { roughness: 0.9 }), STATIONS.weights.pos[0], 0.015, STATIONS.weights.pos[1] + 0.55); g.add(mat);
-    // Wall target (neighborhood) on a stand.
+    // A low round platform for the rope and a mat with a border for the floor work.
+    const rp = STATIONS.rope.pos;
+    const disc0 = cyl(0.82, 0.03, std(0x141417, { roughness: 0.8 }), rp[0], 0.015, rp[1], 40); g.add(disc0);
+    const ring0 = new THREE.Mesh(new THREE.TorusGeometry(0.82, 0.014, 8, 48), std(th.accent, { roughness: 0.4 })); ring0.rotation.x = Math.PI / 2; ring0.position.set(rp[0], 0.03, rp[1]); g.add(ring0);
+    const wp = STATIONS.weights.pos;
+    g.add(box(1.25, 0.03, 2.4, std(0x0e0e11, { roughness: 0.9 }), wp[0], 0.012, wp[1] + 0.5), box(1.1, 0.03, 2.25, std(th.mat, { roughness: 0.85 }), wp[0], 0.022, wp[1] + 0.5));
+    // Target on a stand (neighborhood); the other gyms have the coach with the pads.
     const t = STATIONS.target;
     this.board = new THREE.Group(); this.board.position.set(t.pos[0] + 0.78, 1.42, t.pos[1]);
     const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.05, 32), [std(0x2a2a2e), new THREE.MeshStandardMaterial({ map: targetTex(), roughness: 0.7 }), std(0x2a2a2e)]);
     disc.rotation.z = Math.PI / 2; disc.castShadow = true; this.board.add(disc);
-    const pole = cyl(0.025, 1.42, metal, 0.05, -0.71, 0, 8); this.board.add(pole);
-    const foot = cyl(0.22, 0.04, std(0x18181b), 0.05, -1.4, 0, 16); this.board.add(foot);
+    this.board.add(cyl(0.025, 1.42, metal, 0.05, -0.71, 0, 8), cyl(0.22, 0.04, std(0x18181b), 0.05, -1.4, 0, 16));
     g.add(this.board);
-    // Dressing per gym.
-    if (kind === 'neighborhood') {
-      const tire = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.17, 12, 28), std(0x141416, { roughness: 0.95 }));
-      tire.position.set(5.4, 0.59, 3.9); tire.rotation.y = 0.4; tire.castShadow = true; g.add(tire);
-      g.add(box(1.6, 0.08, 0.4, std(0x4a3426), -4.6, 0.45, 4.0), box(0.06, 0.45, 0.35, metal, -5.3, 0.22, 4.0), box(0.06, 0.45, 0.35, metal, -3.9, 0.22, 4.0));
-      const poster = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 1.4), new THREE.MeshStandardMaterial({ map: textTex(['GECE', 'DÖVÜŞÜ', 'CUMA'], { w: 512, h: 720, size: 120, bg: '#1b120e' }), roughness: 0.9 }));
-      poster.position.set(2.6, 2.6, 4.57); poster.rotation.y = Math.PI; g.add(poster);
-    } else if (kind === 'pro') {
-      // Weight rack and a mirror wall.
-      const rack = new THREE.Group(); rack.position.set(4.6, 0, 3.9);
-      rack.add(box(1.8, 0.06, 0.4, metal, 0, 0.5, 0), box(1.8, 0.06, 0.4, metal, 0, 1.0, 0), box(0.06, 1.1, 0.4, metal, -0.9, 0.55, 0), box(0.06, 1.1, 0.4, metal, 0.9, 0.55, 0));
-      for (let i = 0; i < 5; i++) for (const y of [0.6, 1.1]) rack.add(cyl(0.06 + i * 0.008, 0.3, std(0x2a2a30, { metalness: 0.6, roughness: 0.4 }), -0.7 + i * 0.35, y, 0, 12));
-      g.add(rack);
-      const mirror = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 2.2), new THREE.MeshStandardMaterial({ color: 0x5a6270, metalness: 0.9, roughness: 0.12 }));
-      mirror.position.set(1.8, 1.5, 4.56); mirror.rotation.y = Math.PI; g.add(mirror);
-      g.add(box(3.7, 0.06, 0.06, metal, 1.8, 2.63, 4.54), box(3.7, 0.06, 0.06, metal, 1.8, 0.37, 4.54));
-    } else {
-      // Ring edge along the back wall, gold light and banners.
-      const ring = new THREE.Group(); ring.position.set(0, 0, 4.0);
-      ring.add(box(10, 0.55, 1.2, std(0x15141a, { roughness: 0.85 }), 0, 0.275, 0));
-      for (const x of [-5, 5]) ring.add(box(0.22, 1.9, 0.22, std(0xE8B04B, { metalness: 0.5, roughness: 0.35 }), x, 1.5, -0.5));
-      for (const [y, c] of [[0.95, 0xE8B04B], [1.35, 0xE8E6EE], [1.75, 0x24222B]]) {
-        const r = cyl(0.03, 10, std(c, { roughness: 0.5 }), 0, y, -0.5, 8); r.rotation.z = Math.PI / 2; ring.add(r);
-      }
-      g.add(ring);
-      for (const x of [-4.5, 4.5]) {
-        const ban = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 2.4), new THREE.MeshStandardMaterial({ color: 0x7a1b1e, roughness: 0.8 }));
-        ban.position.set(x, 2.6, 4.55); ban.rotation.y = Math.PI; g.add(ban);
-      }
-      const gold = new THREE.SpotLight(0xE8B04B, 60, 12, Math.PI / 5, 0.6, 1.4); gold.position.set(0, 3.9, 0.5); gold.target.position.set(0, 0, 2.2); g.add(gold, gold.target);
-    }
+    if (kind === 'neighborhood') this.dressNeighborhood(g, metal);
+    else if (kind === 'pro') this.dressPro(g, metal);
+    else this.dressCamp(g, metal);
   }
-  overview() { this.camGoal.set(0, 2.6, -5.4); this.lookGoal.set(0, 1.25, 2.2); }
-  // Frames a station; `side` moves it to the left half of the screen while the panel covers the right.
+  // A pendant lamp with its cone of light.
+  lamp(g, th, metal, x) {
+    const z = 2.3, y = 3.55;
+    const shade = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.3, 28, 1, true), std(0x17171b, { metalness: 0.6, roughness: 0.4, side: THREE.DoubleSide })); shade.position.set(x, y, z); g.add(shade);
+    g.add(cyl(0.012, HEIGHT - y, metal, x, (HEIGHT + y) / 2, z, 6));
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.1, 14, 10), glow(th.light, 2.2)); bulb.position.set(x, y - 0.1, z); g.add(bulb);
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(1.5, y - 0.1, 32, 1, true), new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, uniforms: { c: { value: new THREE.Color(th.light) } },
+      vertexShader: 'varying float h;varying vec3 n,v;void main(){h=uv.y;n=normalize(normalMatrix*normal);vec4 p=modelViewMatrix*vec4(position,1.);v=normalize(p.xyz);gl_Position=projectionMatrix*p;}',
+      fragmentShader: 'uniform vec3 c;varying float h;varying vec3 n,v;void main(){float e=pow(abs(dot(n,v)),2.);gl_FragColor=vec4(c,e*h*h*.13);}',
+    }));
+    cone.position.set(x, (y - 0.1) / 2, z); g.add(cone);
+    const l = new THREE.PointLight(th.light, 10, 7.5, 1.7); l.position.set(x, y - 0.3, z + 0.3); g.add(l);
+  }
+  posters(g, list) {
+    list.forEach(([big, small, bg, accent, x, y, k = 1, tilt = 0], i) => {
+      const m = plane(1.0 * k, 1.4 * k, new THREE.MeshStandardMaterial({ map: posterTex(big, small, bg, accent, 40 + i), roughness: 0.85 }), x, y, BACK - 0.02 - i * 0.002);
+      m.rotation.z = tilt; g.add(m);
+    });
+  }
+  // A plate-loaded barbell or a rack of dumbbells.
+  dumbbells(g, metal, x, z, rows = 2) {
+    const dark = std(0x1a1a1f, { metalness: 0.6, roughness: 0.38 }), n = 6;
+    for (let r = 0; r < rows; r++) {
+      const y = 0.45 + r * 0.45;
+      g.add(box(2.3, 0.05, 0.42, metal, x, y, z));
+      for (let i = 0; i < n; i++) {
+        const px = x - 0.95 + i * 0.38, k = 0.075 + i * 0.008;
+        for (const dz of [-0.13, 0.13]) { const d = cyl(k, 0.1, dark, px, y + 0.03 + k, z + dz, 14); d.rotation.x = Math.PI / 2; g.add(d); }
+        const bar = cyl(0.018, 0.2, metal, px, y + 0.03 + k, z, 8); bar.rotation.x = Math.PI / 2; g.add(bar);
+      }
+    }
+    for (const dx of [-1.15, 1.15]) g.add(box(0.06, 0.5 + rows * 0.45, 0.42, dark, x + dx, (0.5 + rows * 0.45) / 2, z));
+  }
+  bench(g, x, z, color) {
+    const m = std(0x121215, { metalness: 0.5, roughness: 0.45 });
+    g.add(box(1.7, 0.1, 0.42, std(color, { roughness: 0.55 }), x, 0.48, z));
+    for (const dx of [-0.7, 0.7]) g.add(box(0.07, 0.44, 0.36, m, x + dx, 0.22, z));
+  }
+  dressNeighborhood(g, metal) {
+    const lock = new THREE.MeshStandardMaterial({ map: lockerTex(), roughness: 0.6, metalness: 0.2 });
+    for (let i = 0; i < 4; i++) { const b = box(0.55, 1.9, 0.5, [lock, lock, std(0x2a0d0e), std(0x2a0d0e), lock, lock], 7.1 - i * 0.57, 0.95, BACK - 0.3); g.add(b); }
+    const rubber = std(0x101012, { roughness: 0.95 });
+    for (let i = 0; i < 3; i++) { const t = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.16, 12, 28), rubber); t.rotation.x = Math.PI / 2; t.position.set(-2.0 + i * 0.03, 0.17 + i * 0.3, 4.8); t.castShadow = true; g.add(t); }
+    const lean = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.16, 12, 28), rubber); lean.position.set(-1.1, 0.56, 5.1); lean.rotation.x = -0.25; g.add(lean);
+    this.bench(g, 3.6, 4.9, 0x4a3426);
+    const towel = box(0.5, 0.02, 0.46, std(0xc9c4ba, { roughness: 1 }), 3.2, 0.545, 4.9); g.add(towel, box(0.5, 0.3, 0.02, std(0xc9c4ba, { roughness: 1 }), 3.2, 0.4, 4.67));
+    const bucket = cyl(0.17, 0.32, metal, 2.35, 0.16, 4.7, 18); g.add(bucket);
+    // A high barred window with the street's blue light.
+    g.add(plane(1.9, 0.8, glow(0x35548f, 0.9), -3.2, 3.2, BACK - 0.01));
+    for (let i = 0; i < 6; i++) g.add(box(0.035, 0.84, 0.03, std(0x0c0c0e), -4.05 + i * 0.34, 3.2, BACK - 0.04));
+    g.add(box(2.0, 0.06, 0.06, std(0x0c0c0e), -3.2, 2.78, BACK - 0.04), box(2.0, 0.06, 0.06, std(0x0c0c0e), -3.2, 3.62, BACK - 0.04));
+    this.posters(g, [['CUMA', 'GECE DÖVÜŞÜ', '#1b120e', '#a81c21', 4.1, 2.2, 1, 0.03], ['FİNAL', 'MAHALLE LİGİ', '#121419', '#9a7432', 5.25, 2.25, 1, -0.02], ['12 RAUNT', 'SERBEST GİRİŞ', '#20100f', '#5d1417', -0.5, 2.15, 0.9, -0.04]]);
+    const pipe = cyl(0.07, HALF_W * 2, std(0x2b2320, { metalness: 0.5, roughness: 0.6 }), 0, 4.05, BACK - 0.2, 10); pipe.rotation.z = Math.PI / 2; g.add(pipe);
+  }
+  dressPro(g, metal) {
+    // Mirror wall behind the mat and the rope, framed; it shows a dim gradient, not a real reflection.
+    const mirror = canvasTex(512, 256, (c, w, h) => { const k = c.createLinearGradient(0, 0, w, h); k.addColorStop(0, '#3b414d'); k.addColorStop(0.45, '#15171c'); k.addColorStop(0.55, '#2c313b'); k.addColorStop(1, '#0d0e12'); c.fillStyle = k; c.fillRect(0, 0, w, h); });
+    for (let i = 0; i < 3; i++) { g.add(plane(1.5, 1.35, new THREE.MeshStandardMaterial({ map: mirror, roughness: 0.15, metalness: 0.6 }), -1.9 + i * 1.56, 1.95, BACK - 0.02)); }
+    g.add(box(4.75, 0.05, 0.05, metal, -0.34, 2.65, BACK - 0.03));
+    this.dumbbells(g, metal, -0.2, BACK - 0.45, 2);
+    this.bench(g, 3.4, 4.9, 0x7a1b1e);
+    // Red light lines on the wall and the ceiling.
+    for (const y of [2.95, 3.05]) g.add(box(4.4, 0.025, 0.03, glow(0xE1252B, 1.8), -5.5, y, BACK - 0.03));
+    for (const x of [-6.2, 6.2]) g.add(box(0.05, 0.03, 9, glow(0xE1252B, 1.6), x, HEIGHT - 0.05, 0.5));
+    // Speed bag platform on the left wall side.
+    g.add(box(1.0, 0.07, 0.8, std(0x5a4632, { roughness: 0.6 }), 5.3, 2.15, 4.9), box(0.08, 2.4, 0.08, metal, 5.3, 1.2, 5.35));
+    const sb = new THREE.Mesh(new THREE.SphereGeometry(0.13, 20, 16), std(0x7a1b1e, { roughness: 0.4 })); sb.scale.y = 1.45; sb.position.set(5.3, 1.88, 4.9); g.add(sb);
+    this.posters(g, [['PRO', 'LİG GECESİ', '#101115', '#E1252B', 6.6, 2.3, 1.05]]);
+  }
+  dressCamp(g, metal) {
+    // A full ring stands behind the stations.
+    const canvasMat = std(0x26262c, { roughness: 0.9 }), gold = std(0xE8B04B, { metalness: 0.85, roughness: 0.28 });
+    g.add(box(7.4, 0.5, 1.7, std(0x111114, { roughness: 0.8 }), 1.2, 0.25, 4.7), box(7.4, 0.04, 1.7, canvasMat, 1.2, 0.52, 4.7), box(7.4, 0.06, 0.02, gold, 1.2, 0.47, 3.84));
+    for (const x of [-2.4, 4.8]) { g.add(cyl(0.07, 1.7, gold, x, 1.35, 4.0, 16)); for (const y of [0.98, 1.4, 1.82]) g.add(box(0.2, 0.24, 0.2, std(0x7a1b1e, { roughness: 0.5 }), x, y, 4.0)); }
+    for (const [y, c] of [[0.98, 0xE8B04B], [1.4, 0xE8E6EE], [1.82, 0xE1252B]]) { const r = cyl(0.024, 7.2, std(c, { roughness: 0.45 }), 1.2, y, 4.0, 8); r.rotation.z = Math.PI / 2; g.add(r); }
+    const cloth = (x, a, b) => g.add(plane(1.0, 2.5, new THREE.MeshStandardMaterial({ map: posterTex(a, b, '#1a0708', '#E8B04B', x * 7 + 60), roughness: 0.9 }), x, 3.0, BACK - 0.05));
+    cloth(5.4, 'ALTIN', 'KEMER'); cloth(-2.6, '1', 'NUMARA');
+    // The belts in a lit case.
+    const cx = -5.6; g.add(box(2.2, 1.0, 0.4, std(0x0e0e11), cx, 1.95, BACK - 0.22), box(2.0, 0.03, 0.3, glow(0xfff0d0, 1.6), cx, 2.42, BACK - 0.3));
+    for (const dx of [-0.5, 0.5]) { g.add(box(0.85, 0.16, 0.04, std(0x2a1712, { roughness: 0.5 }), cx + dx, 1.95, BACK - 0.45)); const p = cyl(0.19, 0.05, gold, cx + dx, 1.95, BACK - 0.48, 24); p.rotation.x = Math.PI / 2; g.add(p); }
+    for (const x of [-6.6, 6.6]) g.add(box(0.05, 0.03, 9, glow(0xE8B04B, 1.4), x, HEIGHT - 0.05, 0.5));
+  }
+  overview() { this.camGoal.set(-1.2, 2.1, -4.6); this.lookGoal.set(-1.2, 1.05, 2.2); }
+  // Frames a station. `side` leaves the right third and the bottom strip of the screen to the panel and the stat cards.
   frame(kind, side = true) {
-    const s = STATIONS[kind];
-    const lx = s.look[0] - (side ? 1.3 : 0);
-    const low = kind === 'weights' ? -0.35 : 0;
-    this.lookGoal.set(lx, s.look[1] + low, s.look[2]);
-    this.camGoal.set(lx, s.look[1] + 0.75, s.look[2] - 3.6);
+    const s = STATIONS[kind], tall = kind !== 'weights';
+    if (side) {
+      const lx = s.look[0] - 1.55;
+      this.lookGoal.set(lx, tall ? 0.72 : 0.45, s.look[2]);
+      this.camGoal.set(lx + 0.25, tall ? 1.5 : 1.7, s.look[2] - 4.5);
+    } else {
+      this.lookGoal.set(s.look[0], s.look[1] - (tall ? 0 : 0.35), s.look[2]);
+      this.camGoal.set(s.look[0], s.look[1] + 0.75, s.look[2] - 3.6);
+    }
   }
   // Walks the fighter to the station of `kind`.
   goTo(kind, side = true) {
