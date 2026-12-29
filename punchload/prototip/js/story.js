@@ -54,10 +54,10 @@ export function cityOf(chapter) {
 }
 // The man or woman who comes for the belt in this chapter; also the champion of its tenth level.
 export function challenger(chapter) {
-  const names = CITY_NAMES[cityOf(chapter) % CITY_NAMES.length];
-  return T('rival.name.format', T('rival.nick.' + ((chapter * 5 + 2) % 12)), names[(chapter * 7 + 1) % names.length]);
+  const names = CITY_NAMES[cityOf(chapter) % CITY_NAMES.length], who = (chapter * 7 + 1) % names.length;
+  return T('rival.name.format', T('rival.nick.' + ((chapter * 5 + 2) % 12)), names[who]);
 }
-setChallenger(challenger);
+setChallenger((chapter) => ({ name: challenger(chapter), look: (cityOf(chapter) % CITY_NAMES.length) + '_' + ((chapter * 7 + 1) % 6) }));
 export const book = (chapter) => (chapter < CITIES ? 0 : chapter < WRITTEN ? 1 : 2);
 export function title(chapter) {
   if (chapter < CITIES) return T('road.tab.' + chapter);

@@ -18,7 +18,23 @@ export const PAL = {
 export const LEAGUE_COUNT = 6;
 export const LEVELS_PER_LEAGUE = 10;
 export const CHAMPION_MODEL = ['ChampionIstanbul', 'ChampionBerlin', 'ChampionRio', 'ChampionMarseille', null, null];
-export const CHAMPION_TINT = [null, null, null, null, 0x2E7D5B, 0x1B1B22];
+// Every named rival is a person of their own: a ready-made body with its own painted picture (img/rivals/<id>.jpg).
+// Ids: <city>_<place in CITY_NAMES>; Dewi and Kerem are the champions of Jakarta and the island.
+export const RIVAL_BODY = {
+  '0_0': 'FighterA', '0_1': 'ChampionMarseille', '0_2': 'ChampionBerlin', '0_3': 'FighterD', '0_4': 'FighterD', '0_5': 'FighterD',
+  '1_0': 'ChampionIstanbul', '1_1': 'FighterA', '1_2': 'ChampionRio', '1_3': 'FighterD', '1_4': 'FighterD', '1_5': 'FighterD',
+  '2_0': 'ChampionBerlin', '2_1': 'ChampionIstanbul', '2_2': 'FighterA', '2_3': 'FighterD', '2_4': 'FighterD', '2_5': 'FighterD',
+  '3_0': 'ChampionRio', '3_1': 'FighterA', '3_2': 'ChampionBerlin', '3_3': 'FighterD', '3_4': 'FighterD', '3_5': 'FighterD',
+  '4_0': 'ChampionMarseille', '4_1': 'FighterA', '4_2': 'ChampionRio', '4_3': 'FighterD', '4_4': 'FighterD', '4_5': 'FighterD',
+  Dewi: 'FighterD', Kerem: 'FighterA', Armored: 'ChampionMarseille', Elite: 'ChampionBerlin',
+};
+export const CHAMPION_LOOK = [null, null, null, null, 'Dewi', 'Kerem'];
+// A crowd's plain fighters are the city's lean men, the quick ones its women; the armored one reads the same everywhere.
+export const crowdLooks = (city) => ({
+  normal: [0, 1, 2].map((i) => city + '_' + i).filter((id) => !/Istanbul|Marseille/.test(RIVAL_BODY[id])),
+  fast: [3, 4, 5].map((i) => city + '_' + i), armored: ['Armored'],
+});
+export const lookPicture = (id) => `./img/rivals/${id}.jpg`;
 export const CITY_NAMES = [
   ['Emre', 'Kemal', 'Burak', 'Aylin', 'Selin', 'Zeynep'],
   ['Lukas', 'Felix', 'Leon', 'Lena', 'Mia', 'Hannah'],
@@ -26,7 +42,7 @@ export const CITY_NAMES = [
   ['Yanis', 'Mathis', 'Sofiane', 'Nadia', 'Lea', 'Ines'],
   ['Budi', 'Rizky', 'Agus', 'Putri', 'Sari', 'Wulan'],
 ];
-// Outfit tints for the rivals that use the mannequin body (one family per city).
+// Each city's colours, the first one tints its page on the road.
 export const CITY_TINTS = [
   [0xD7263D, 0x8E1418, 0xB33A3A, 0x6E2A2A],
   [0x3B5BA5, 0x2B3F73, 0x4E6CB8, 0x23314F],
@@ -59,7 +75,7 @@ export const SURPRISE_GEMS = 15;
 const waveOf = (ten) => (ten < LEAGUE_COUNT ? ten : 1 + (ten * 2) % (WAVES.length - 1));
 
 // story.js knows who comes for the belt; it hands the function over so the two files need not import each other.
-let challengerName = () => '';
+let challengerName = () => ({ name: '', look: '0_0' });
 export function setChallenger(fn) { challengerName = fn; }
 
 export function levelInfo(n) {
@@ -73,24 +89,26 @@ export function levelInfo(n) {
   const ten = Math.floor((n - 1) / LEVELS_PER_LEAGUE), past = Math.max(0, ten - (LEAGUE_COUNT - 1)); // tens past the island's first
   const wave = waveOf(ten), mood = WAVES[wave][stage - 1], surprise = SURPRISES[wave][stage] || '';
   const diff = (1.1 + 0.22 * L + 0.06 * past + 0.012 * (stage - 1)) * MOOD_DIFF[mood];
-  let rivalName, rivalModel = 'Mannequin', rivalTint = null;
-  const tints = CITY_TINTS[L];
+  // The island's fighters come from every city.
+  const city = L < CITY_NAMES.length ? L : (n * 3 + ten) % CITY_NAMES.length;
+  let rivalName, rivalModel = null, rivalLook = null, face;
   if (type === 'champion' && n > LEAGUE_COUNT * LEVELS_PER_LEAGUE) {
-    rivalName = challengerName(Math.floor((n - 1) / LEVELS_PER_LEAGUE)); // the story's challenger for the belt
-    rivalTint = tints[(n / 10) % tints.length];
+    const who = challengerName(Math.floor((n - 1) / LEVELS_PER_LEAGUE)); // the story's challenger for the belt
+    rivalName = who.name; rivalLook = who.look;
   } else if (type === 'champion') {
     rivalName = T('rival.boss.' + L);
-    rivalModel = CHAMPION_MODEL[L] || 'Mannequin';
-    rivalTint = CHAMPION_TINT[L];
+    rivalModel = CHAMPION_MODEL[L]; rivalLook = CHAMPION_LOOK[L];
+    if (rivalModel) face = `./img/story/champ-${L}.webp`;
   } else {
-    const names = CITY_NAMES[Math.min(L, 4)];
+    const names = CITY_NAMES[city], who = (n * 5) % names.length;
     const nick = (n * 7 + 3) % 12;
-    rivalName = T('rival.name.format', T('rival.nick.' + nick), names[(n * 5) % names.length]);
-    rivalTint = tints[(n * 3) % tints.length];
+    rivalName = T('rival.name.format', T('rival.nick.' + nick), names[who]);
+    rivalLook = city + '_' + who;
   }
+  if (rivalLook) { rivalModel = RIVAL_BODY[rivalLook]; face = `./img/rivals/face/${rivalLook}.webp`; }
   const waves = type === 'crowd' ? crowdWaves(L, stage) : null;
   const power = Math.max(100, Math.round((100 + 380 * L + 120 * past + 24 * (stage - 1)) * MOOD_POWER[mood] / 10) * 10);
-  return { n, league: L, ten, stage, type, diff, mood, surprise, hp: type === 'crowd' ? 44 : Math.round(115 * (type === 'champion' ? 2.1 : type === 'mini_boss' ? 1.5 : 1)), rivalName, rivalModel, rivalTint, waves, power };
+  return { n, league: L, ten, stage, type, diff, mood, surprise, hp: type === 'crowd' ? 44 : Math.round(115 * (type === 'champion' ? 2.1 : type === 'mini_boss' ? 1.5 : 1)), rivalName, rivalModel, rivalLook, face, city, waves, power };
 }
 
 function crowdWaves(L, stage) {

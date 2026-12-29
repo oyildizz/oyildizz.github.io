@@ -369,3 +369,9 @@ input.name{-webkit-user-select:text;user-select:text;touch-action:auto}
 .stop .gift{position:absolute;right:-9px;top:-7px;width:22px;height:22px;border-radius:50%;background:var(--ground);border:1px solid var(--reward);color:var(--reward);display:flex;align-items:center;justify-content:center}.stop .gift .ic{width:12px;height:12px}
 .night{padding:9px 14px;background:rgba(232,176,75,.1);border:1px solid var(--reward);border-radius:2px;color:var(--reward)}.night .small{display:block;color:var(--text)}
 .nightdot{color:var(--reward);display:flex}.nightdot .ic{width:20px;height:20px}
+/* rivals' faces: next to the opponent's name before, during and on the way to a fight */
+.foe .h2{font-size:24px;line-height:26px}.foe{display:flex;align-items:flex-end;gap:10px;position:relative;margin:-12px -14px;padding:12px 0 0 14px}.foe .grow{padding-bottom:12px;min-width:0}.foe img{width:108px;height:108px;flex:none;align-self:flex-end;background:radial-gradient(circle at 50% 60%,#2A2A31,rgba(20,20,24,0) 70%)}
+.vsface{width:150px;height:150px;border-bottom:3px solid var(--action);background:linear-gradient(180deg,rgba(20,20,24,0),rgba(10,10,12,.85))}
+.hudface{position:absolute;left:-58px;top:0;width:50px;height:50px;background:var(--dark,#0E0E11);border:1px solid var(--line)}
+.roadface{width:58px;height:58px;background:var(--surface);border:1px solid var(--line);margin:-6px 0}
+#btns{transition:opacity .25s}#hud.intro #btns{opacity:0}

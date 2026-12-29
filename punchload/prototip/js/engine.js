@@ -94,6 +94,15 @@ export async function loadCore() {
 
 export const BODY_URL = (name) => (name === 'Mannequin' ? './models/mannequin.glb' : `./models/${name}.glb`);
 export function preloadBody(name) { return loadGLB(BODY_URL(name)); }
+// A painted picture for a body (see RIVAL_BODY in data.js); loaded once and shared by everyone who wears it.
+const pictures = new Map();
+export function loadPicture(url) {
+  if (!pictures.has(url)) pictures.set(url, new THREE.TextureLoader().loadAsync(url).then((t) => {
+    t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4;
+    return t;
+  }));
+  return pictures.get(url);
+}
 
 // ---------- fighter ----------
 const tmpV = new THREE.Vector3();
@@ -293,9 +302,12 @@ export class Fighter {
 }
 
 export async function makeFighter(name, opts = {}) {
-  const g = await loadGLB(BODY_URL(name));
+  // A picture that fails to load leaves the body's own colours.
+  const [g, picture] = await Promise.all([loadGLB(BODY_URL(name)), opts.picture ? loadPicture(opts.picture).catch(() => null) : null]);
   const isMannequin = name === 'Mannequin';
-  return new Fighter(g, { ...opts, tint: isMannequin ? (opts.tint != null ? opts.tint : 0xBFC1C8) : null, gloved: !isMannequin });
+  const f = new Fighter(g, { ...opts, tint: isMannequin ? (opts.tint != null ? opts.tint : 0xBFC1C8) : null, gloved: !isMannequin });
+  if (picture) for (const m of f.mats) if (m.map) m.map = picture;
+  return f;
 }
 
 // ---------- showcase (lobby, result, character) ----------

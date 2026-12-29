@@ -349,6 +349,7 @@ screens.lobby = async () => {
   on('#story', 'click', () => (storyReady() ? playStory(() => go('lobby')) : go('file')));
   on('#pass', 'click', () => go('pass'));
   await showFighter('lobby');
+  if (L.rivalModel) preloadBody(L.rivalModel).catch(() => {}); // the next rival is on the way while the player looks around
 };
 function dailyModal() {
   tickDaily();
@@ -478,7 +479,7 @@ screens.road = ({ league } = {}) => {
         return `<button class="${cls}" data-n="${n}" style="left:${p[0]}px;top:${p[1]}px;${open ? '' : 'opacity:.4'}">${st ? `<span class="st">${starsHtml(st, 3, 10)}</span>` : ''}${inf.type === 'champion' ? ic('flame', 'l') : open ? n : ic('lock')}${nightOf(inf) ? `<span class="gift">${ic({ gold: 'coin', card: 'album', gem: 'gem' }[inf.surprise])}</span>` : ''}${note ? `<span class="nt">${note}</span>` : ''}</button>`;
       }).join('')}
       <div class="abs row gap14" style="left:24px;right:24px;bottom:16px">
-        <div class="grow"><div class="body b6 row gap10">${moodTag(L)}<span>${T('brief.title', sel)} \u00b7 ${L.type === 'crowd' ? T('lobby.waves', L.waves.length) : esc(L.rivalName)}</span></div>
+        ${L.type === 'crowd' ? '' : `<img class="roadface" src="${L.face}" alt="">`}<div class="grow"><div class="body b6 row gap10">${moodTag(L)}<span>${T('brief.title', sel)} \u00b7 ${L.type === 'crowd' ? T('lobby.waves', L.waves.length) : esc(L.rivalName)}</span></div>
           <div class="small" style="margin-top:3px">${T('road.next.detail', T('brief.rule.' + L.type + '.title').replace(/^[^:]*: /, ''), L.power)}</div></div>
         <button class="btn big ${sel <= save.maxLevel ? '' : 'dis'}" id="ready" style="width:240px"><span class="num">${T('road.button.ready')}</span><span class="num">\u203a</span></button>
       </div>`);
@@ -520,8 +521,9 @@ screens.brief = ({ level }) => {
         const parts = [w.fast ? T('brief.wave.fast', w.fast) : '', w.armored ? T('brief.wave.armored', w.armored) : ''].filter(Boolean);
         return `<div class="row gap10"><span class="lbl red" style="width:74px">${T('brief.wave.caption', i + 1)}</span><span class="body">${w.normal + w.fast + w.armored} \u00b7 ${parts.length ? parts.join(', ') : T('brief.wave.normal')}</span></div>`;
       }).join('')}</div>`
-    : `<div class="lbl muted">${T('brief.opponent')}</div><div class="h2" style="margin-top:6px">${esc(L.rivalName)}</div>
-       <div class="row gap10" style="margin-top:8px"><span class="lbl muted">${T('brief.duel.health')}</span><span class="num">${hpEst}</span><span class="small">\u00b7 ${T('brief.duel.kick')}</span></div>`;
+    : `<div class="foe"><div class="grow"><div class="lbl muted">${T('brief.opponent')}</div><div class="h2" style="margin-top:6px">${esc(L.rivalName)}</div>
+       <div class="row gap10" style="margin-top:8px"><span class="lbl muted">${T('brief.duel.health')}</span><span class="num">${hpEst}</span></div><div class="small">${T('brief.duel.kick')}</div></div>
+       <img src="${L.face}" alt=""></div>`;
   mount(`${header(T('brief.title', level), wallet())}
     <div class="abs lbl red" style="left:76px;top:52px">${T('brief.subtitle', T('league.' + L.league), L.stage, LEVELS_PER_LEAGUE)}</div>
     <div class="abs col gap10" style="left:24px;top:84px;width:${Math.min(400, S.W * 0.46)}px">
@@ -601,7 +603,7 @@ class Hud {
         <div class="row gap8" style="margin-top:6px"><span class="row gap4 small" style="color:var(--text)">${ic('ammo')}<span id="ammo" class="tab"></span></span><span class="small teal" id="shield"></span></div>
       </div>
       <div class="abs" style="right:24px;top:14px;width:260px" id="rwrap">
-        <div class="row gap8"><span class="small tab" id="rhp"></span><span class="lbl red ml-auto" id="rname" style="text-align:right"></span></div>
+        <img class="hudface" id="rface" alt="" style="display:none"><div class="row gap8"><span class="small tab" id="rhp"></span><span class="lbl red ml-auto" id="rname" style="text-align:right"></span></div>
         <div class="hud-bar mirror" id="rbar" style="margin-top:5px"><b id="rb2" style="width:100%;right:0;left:auto"></b><i id="rb" style="width:100%;background:var(--enemy);right:0;left:auto"></i></div>
         <div class="small" id="wave" style="margin-top:6px;text-align:right"></div>
       </div>
@@ -704,9 +706,11 @@ class Hud {
     const I = f.info;
     const rn = I.prologue ? T('fight.cinematic.title') : I.type === 'crowd' ? T('brief.rule.crowd.title').replace(/^[^:]*: /, '') : I.rivalName;
     const el = document.createElement('div'); el.className = 'abs row'; el.style.cssText = 'inset:0;align-items:center;justify-content:center;gap:28px;pointer-events:none;animation:ban 2.6s ease forwards';
-    el.innerHTML = `<div style="text-align:right"><div class="lbl orange">${I.prologue ? '' : T('game.rival.kicker').replace(T('game.rival.kicker'), '')}</div><div class="h1">${esc(I.prologue ? '' : save.nick)}</div></div><div class="vs">${I.prologue ? '' : 'VS'}</div><div><div class="lbl red">${I.prologue ? T('game.prologue.level') : I.type === 'champion' ? T('game.rival.champion') : I.type === 'mini_boss' ? T('game.rival.mini_boss') : T('game.rival.kicker')}</div><div class="h1">${esc(rn)}</div></div>`;
-    this.fx.appendChild(el); setTimeout(() => el.remove(), 2700);
+    el.innerHTML = `<div style="text-align:right"><div class="lbl orange">${I.prologue ? '' : T('game.rival.kicker').replace(T('game.rival.kicker'), '')}</div><div class="h1">${esc(I.prologue ? '' : save.nick)}</div></div><div class="vs">${I.prologue ? '' : 'VS'}</div>${I.face && I.type !== 'crowd' ? `<img class="vsface" src="${I.face}" alt="">` : ''}<div><div class="lbl red">${I.prologue ? T('game.prologue.level') : I.type === 'champion' ? T('game.rival.champion') : I.type === 'mini_boss' ? T('game.rival.mini_boss') : T('game.rival.kicker')}</div><div class="h1">${esc(rn)}</div></div>`;
+    const hudEl = document.getElementById('hud'); hudEl.classList.add('intro');
+    this.fx.appendChild(el); setTimeout(() => { el.remove(); hudEl.classList.remove('intro'); }, 2700);
     this.els.pname.textContent = I.prologue ? '' : save.nick;
+    if (I.face && I.type !== 'crowd') { const i = document.getElementById('rface'); i.src = I.face; i.style.display = ''; }
   }
   banner(text, cls = '') {
     const el = document.createElement('div'); el.className = 'banner';
