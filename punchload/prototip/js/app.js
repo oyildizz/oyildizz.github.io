@@ -866,7 +866,6 @@ screens.store = ({ tab = 'featured' } = {}) => {
 // five tiers a page on the right with the fifth as a big card, a black and gold paid lane and lock icons.
 let passPage = -1, passTry = -1;
 const passTier = () => Math.min(PASS_TIERS, Math.floor(save.pass.points / PASS_POINTS_PER_TIER));
-const hex = (c) => '#' + c.toString(16).padStart(6, '0');
 function passSeasonName() { return T('pass.glove.' + seasonSet(save.pass.season).look); }
 function rewardName(r) {
   if (r.outfit != null) return T('pass.outfit.' + r.outfit, passSeasonName());
