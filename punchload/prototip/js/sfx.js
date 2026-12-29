@@ -39,6 +39,8 @@ export const sfx = {
   shot() { noise(0.09, 1400, 0.4, 0.5); tone(90, 40, 0.08, 0.5, 'square'); },
   ko() { tone(90, 30, 0.6, 0.9, 'sine'); noise(0.4, 500, 0.5, 0.5, 'lowpass'); },
   bell() { [0, 0.28, 0.56].forEach((d) => { tone(1320, 1300, 0.5, 0.18, 'triangle', d); tone(2640, 2600, 0.3, 0.06, 'sine', d); }); },
+  buzz() { [0, 0.16].forEach((d) => tone(95, 90, 0.1, 0.3, 'square', d)); },
+  page() { noise(0.22, 2600, 0.6, 0.16, 'highpass'); },
   tap() { tone(900, 700, 0.04, 0.12, 'triangle'); },
   coin() { tone(1100, 1100, 0.07, 0.15, 'square'); tone(1650, 1650, 0.12, 0.12, 'square', 0.07); },
   win() { [523, 659, 784, 1046].forEach((f, i) => tone(f, f, 0.25, 0.15, 'triangle', i * 0.1)); },

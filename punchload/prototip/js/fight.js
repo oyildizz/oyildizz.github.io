@@ -99,7 +99,7 @@ export class Fight {
     const I = this.info;
     const f = await makeFighter(I.rivalModel, { tint: I.rivalTint, glove: 0x1C1B22 });
     const boss = I.type === 'champion', mini = I.type === 'mini_boss';
-    const hp = Math.round((70 + 9 * I.stage) * I.diff * (boss ? 2.1 : mini ? 1.5 : 1));
+    const hp = Math.round(I.hp * I.diff);
     const a = this.makeActor(f, { side: 'rival', hp, speed: R.speed * (boss ? 1.12 : mini ? 1.06 : 1), power: I.diff * (boss ? 1.25 : mini ? 1.12 : 1), kind: boss ? 'boss' : mini ? 'mini' : 'normal' });
     a.adv = boss || mini || I.league >= 2;
     a.lx = 0; a.lz = 2.6; a.ai = { s: 'approach', t: 0, plan: [], dashCd: 2 };
@@ -124,7 +124,7 @@ export class Fight {
     const isBoss = kind === 'boss';
     const tints = { normal: I.rivalTint || 0xD7263D, fast: 0xFF9500, armored: 0x5A5A66, boss: I.bossTint };
     const f = await makeFighter(isBoss ? I.bossModel : 'Mannequin', { tint: isBoss ? I.bossTint : tints[kind], glove: 0x1C1B22 });
-    const base = (26 + 4 * I.stage) * I.diff;
+    const base = (I.prologue ? 66 : I.hp) * I.diff;
     const hp = Math.round(isBoss ? I.bossHp : kind === 'armored' ? base * 1.8 : kind === 'fast' ? base * 0.8 : base);
     const a = this.makeActor(f, { side: 'rival', hp, kind, speed: R.speed * (kind === 'fast' ? 1.45 : kind === 'armored' ? 0.8 : 0.95) * (isBoss ? 1.2 : 1), power: I.diff * (kind === 'armored' ? 1.2 : 0.8) * (isBoss ? 1.6 : 1) });
     if (kind === 'armored') f.root.scale.setScalar(1.08);

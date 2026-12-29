@@ -92,7 +92,7 @@ export async function loadCore() {
   if (gloveGeo) gloveGeo.computeVertexNormals();
 }
 
-const BODY_URL = (name) => (name === 'Mannequin' ? './models/mannequin.glb' : `./models/${name}.glb`);
+export const BODY_URL = (name) => (name === 'Mannequin' ? './models/mannequin.glb' : `./models/${name}.glb`);
 export function preloadBody(name) { return loadGLB(BODY_URL(name)); }
 
 // ---------- fighter ----------
