@@ -262,7 +262,7 @@ export const ALBUM_KEYS = [
   '00.cemil', '01.elif', '02.tayfun', '03.riza', '04.nuri', '05.mahmut', '06.deniz', '07.sami', '08.hulya', '09.ayla',
   '10.burak', '11.leyla', '12.hakan', '13.can', '14.ozan', '15.gul', '16.ece', '17.kemal', '18.selin', '19.kaan',
   '20.yusuf', '21.zeynep', '22.erol', '23.arda', '24.huseyin', '25.nazli', '26.asli', '27.levent', '28.oguz', '29.nermin',
-  '30.kenji', '31.lucas', '32.aigerim', '33.somchai', '34.ingrid', '35.marcus', '36.mei', '37.diego',
+  '30.kenji', '31.lucas', '32.aigerim', '33.somchai', '34.ingrid', '35.marcus', '36.mei', '37.diego', '38.amara', '39.volkan',
 ];
 
 export const GYM_STATS = ['power', 'stamina', 'speed', 'agility', 'accuracy'];

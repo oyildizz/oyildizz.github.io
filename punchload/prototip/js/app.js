@@ -1,7 +1,7 @@
 // Punchload web prototype: screens, save and flow. All visible text comes from strings.json.
 import {
   T, loadStrings, levelInfo, LEAGUE_COUNT, LEVELS_PER_LEAGUE, OUTFITS, MODELS, GLOVES, WEAPONS, SKILLS, STORE,
-  TUNE, PASS_TIERS, PASS_POINTS_PER_TIER, passReward, passLook, outfitColors, seasonSet, isCosmetic, OUTFIT_TIERS, SEASON_MAIN, HIT_TINTS, ALBUM_KEYS, MOODS, MOOD_GOLD, MOOD_GEMS, SURPRISE_GEMS, GYM_STATS, DAILY, CARDS, CITY_TINTS,
+  TUNE, PASS_TIERS, PASS_POINTS_PER_TIER, passReward, passLook, outfitColors, seasonSet, isCosmetic, OUTFIT_TIERS, SEASON_MAIN, HIT_TINTS, ALBUM_KEYS, MOODS, MOOD_GOLD, MOOD_GEMS, SURPRISE_GEMS, GYM_STATS, DAILY, CARDS, crowdLooks,
 } from './data.js';
 import { THREE, startLoop, loadCore, manager, Showcase, view, renderer, preloadBody, loadRingAssets } from './engine.js';
 import { Fight, getRing } from './fight.js';
@@ -146,6 +146,7 @@ function modal(html, onMount) {
 function backdrop(kind = 'lobby') {
   if (kind === 'none') { bg.innerHTML = ''; return; }
   if (kind === 'plain') { bg.innerHTML = '<div class="bd-glow" style="background:radial-gradient(ellipse 60% 70% at 50% 40%,rgba(255,255,255,.05),rgba(0,0,0,0) 70%)"></div>'; return; }
+  if (kind.startsWith('city')) { bg.innerHTML = `<div class="bd-city" style="background-image:url(${art('c' + kind.slice(4))})"></div><div class="bd-shade"></div>`; return; }
   bg.innerHTML = `<div class="bd-glow"></div><div class="bd-floor"></div>
     <div class="bd-beam" style="left:${S.W * 0.18}px"></div><div class="bd-beam2" style="left:${S.W * 0.35}px"></div>
     ${[228, 262, 296].map((y, i) => `<div class="bd-line" style="top:${y}px;opacity:${[0.22, 0.16, 0.1][i]}"></div>`).join('')}
@@ -218,8 +219,9 @@ window.__go = go;
 
 // ---------- boot ----------
 screens.boot = async () => {
-  backdrop('plain'); no3d();
-  mount(`<div class="abs col" style="left:0;right:0;top:0;bottom:0;align-items:center;justify-content:center;gap:14px">
+  backdrop('city0'); no3d();
+  mount(`<img class="boot-face l" src="./img/story/champ-0.webp" alt=""><img class="boot-face r" src="./img/rivals/face/Dewi.webp" alt=""><div class="boot-shade"></div>
+    <div class="abs col" style="left:0;right:0;top:0;bottom:0;align-items:center;justify-content:center;gap:14px">
     <div class="logo">PUNCH<b>LOAD</b></div>
     <div class="lbl muted" id="tag">&nbsp;</div>
     <div style="width:320px;margin-top:22px"><div class="bar" style="height:4px"><i id="pb" style="width:0%"></i></div>
@@ -451,32 +453,32 @@ screens.file = ({ chapter } = {}) => {
 
 // ---------- road ----------
 screens.road = ({ league } = {}) => {
-  no3d(); backdrop('plain');
+  no3d();
   const curLeague = Math.floor((save.maxLevel - 1) / LEVELS_PER_LEAGUE); // past the island the tens go on, one tab per chapter of the story
   const tabName = (i) => (i < LEAGUE_COUNT ? T('road.tab.' + i) : story.title(i));
   let lg = league != null ? league : Math.min(curLeague, Math.floor((save.level - 1) / LEVELS_PER_LEAGUE));
   let sel = save.level;
   if (Math.floor((sel - 1) / LEVELS_PER_LEAGUE) !== lg) sel = Math.min(save.maxLevel, lg * 10 + 1);
   const render = () => {
-    const tint = hex(CITY_TINTS[Math.min(lg, LEAGUE_COUNT - 1)][0]);
+    backdrop('city' + story.cityOf(lg));
     const W = S.W - S.sl - S.sr;
     const pts = [];
-    for (let i = 0; i < 10; i++) pts.push([70 + i * ((W - 140) / 9), 205 + (i % 2 ? -42 : 30) + (i === 9 ? -10 : 0)]);
+    for (let i = 0; i < 10; i++) pts.push([62 + i * ((W - 136) / 9), 206 + (i % 2 ? -34 : 34) + (i === 9 ? 18 : 0)]);
+    const walked = Math.max(0, Math.min(10, save.maxLevel - lg * 10)); // stops the red line reaches
     const L = levelInfo(sel);
     const cleared = Object.keys(save.stars).filter((k) => Math.floor((k - 1) / 10) === lg).length;
     mount(`${header(T('road.title'), wallet())}
-      <div class="abs" style="inset:0;background:radial-gradient(ellipse 70% 60% at 50% 60%,${tint}33,rgba(0,0,0,0) 70%);pointer-events:none"></div>
       <div class="abs tabs scrollx" style="left:24px;right:24px;top:60px">${Array.from({ length: Math.max(LEAGUE_COUNT, curLeague + 1) }, (_, i) => {
         const locked = i > curLeague;
         return `<button class="${i === lg ? 'on' : ''} ${locked ? 'lock' : ''}" data-lg="${i}"><span class="lbl" style="font-size:12px">${tabName(i)}</span><span class="small" style="margin-left:6px">${locked ? ic('lock') : T('road.city.progress', Object.keys(save.stars).filter((k) => Math.floor((k - 1) / 10) === i).length, 10)}</span></button>`;
       }).join('')}</div>
       <div class="abs lbl muted" style="left:24px;top:104px">${T('league.' + Math.min(lg, LEAGUE_COUNT - 1) + '.upper')} \u00b7 ${lg < LEAGUE_COUNT ? T('road.place.' + lg) : T('road.tab.' + story.cityOf(lg))} \u00b7 ${T('road.city.progress', cleared, 10)}</div>
-      <svg class="abs" style="left:0;top:0;pointer-events:none" width="${W}" height="${S.H}"><polyline points="${pts.map((p) => p.join(',')).join(' ')}" fill="none" stroke="#2A2A31" stroke-width="3" stroke-dasharray="2 8" stroke-linecap="round"/></svg>
+      <svg class="abs" style="left:0;top:0;pointer-events:none" width="${W}" height="${S.H}"><polyline points="${pts.map((p) => p.join(',')).join(' ')}" fill="none" stroke="#4A4A55" stroke-width="3" stroke-dasharray="6 7"/><polyline points="${pts.slice(0, walked).map((p) => p.join(',')).join(' ')}" fill="none" stroke="#E1252B" stroke-width="4"/></svg>
       ${pts.map((p, i) => {
         const n = lg * 10 + i + 1, inf = levelInfo(n), st = save.stars[n] || 0, open = n <= save.maxLevel;
-        const cls = ['stop', st ? 'done' : '', n === save.maxLevel ? 'cur' : '', n === sel ? 'sel' : '', inf.type === 'champion' ? 'boss' : '', inf.mood === 'h' ? 'hard' : inf.mood === 'v' ? 'vhard' : ''].join(' ');
+        const cls = ['stop', open ? '' : 'shut', st ? 'done' : '', n === save.maxLevel ? 'cur' : '', n === sel ? 'sel' : '', inf.type === 'champion' ? 'boss' : '', inf.mood === 'h' ? 'hard' : inf.mood === 'v' ? 'vhard' : ''].join(' ');
         const note = n === save.maxLevel ? T('road.note.here') : inf.type === 'champion' ? T('road.note.final') : inf.type === 'mini_boss' ? T('road.note.mini_boss') : '';
-        return `<button class="${cls}" data-n="${n}" style="left:${p[0]}px;top:${p[1]}px;${open ? '' : 'opacity:.4'}">${st ? `<span class="st">${starsHtml(st, 3, 10)}</span>` : ''}${inf.type === 'champion' ? ic('flame', 'l') : open ? n : ic('lock')}${nightOf(inf) ? `<span class="gift">${ic({ gold: 'coin', card: 'album', gem: 'gem' }[inf.surprise])}</span>` : ''}${note ? `<span class="nt">${note}</span>` : ''}</button>`;
+        return `<button class="${cls}" data-n="${n}" style="left:${p[0]}px;top:${p[1]}px">${inf.type === 'crowd' ? `<span class="who crowd">${crowdFaces(inf)}</span>` : `<span class="who"><img src="${inf.face}" alt=""></span>`}<span class="no">${inf.type === 'champion' ? ic('flame') : ''}${open ? n : ic('lock')}</span>${st ? `<span class="st">${starsHtml(st, 3, 10)}</span>` : ''}${nightOf(inf) ? `<span class="gift">${ic({ gold: 'coin', card: 'album', gem: 'gem' }[inf.surprise])}</span>` : ''}${note ? `<span class="nt">${note}</span>` : ''}</button>`;
       }).join('')}
       <div class="abs row gap14" style="left:24px;right:24px;bottom:16px">
         ${L.type === 'crowd' ? '' : `<img class="roadface" src="${L.face}" alt="">`}<div class="grow"><div class="body b6 row gap10">${moodTag(L)}<span>${T('brief.title', sel)} \u00b7 ${L.type === 'crowd' ? T('lobby.waves', L.waves.length) : esc(L.rivalName)}</span></div>
@@ -492,6 +494,8 @@ screens.road = ({ league } = {}) => {
   render();
 };
 
+// Two of the city's people stand for a crowd.
+const crowdFaces = (L) => { const c = crowdLooks(L.city), ids = [c.normal[0], c.fast[L.n % 3]]; return ids.map((id) => `<img src="./img/rivals/face/${id}.webp" alt="">`).join(''); };
 // The surprise of a level, until it is won for the first time.
 function nightOf(L) { return save.stars[L.n] ? '' : L.surprise; }
 const moodTag = (L) => (L.mood === 'h' || L.mood === 'v' ? `<span class="diff ${MOODS[L.mood]}" style="font-size:13px;padding:2px 8px">${T('brief.difficulty.' + MOODS[L.mood])}</span>` : '');
@@ -882,7 +886,7 @@ screens.result = async ({ level, r, gold, gems, xp, card, cards = 1, first, nigh
   let doubled = false;
   const render = () => {
     mount(`
-      <div class="abs" style="right:38px;top:34px;width:340px">
+      <div class="abs result" style="right:32px;top:20px;width:346px">
         <div class="lbl ${night ? 'gold' : 'red'}">${night ? T('level.night.' + night) : T('result.kicker.win', T('league.' + L.league))} \u00b7 ${T('brief.title', level)}</div>
         <div class="row gap12" style="margin-top:8px"><div class="h1">${T('result.title.knockout')}</div><span style="margin-top:6px">${starsHtml(r.stars, 3, 22)}</span></div>
         <div class="row gap8" style="margin-top:14px">
@@ -913,13 +917,14 @@ screens.result = async ({ level, r, gold, gems, xp, card, cards = 1, first, nigh
 };
 
 screens.loss = ({ level, r, gold, lost }) => {
-  no3d(); backdrop('plain');
   const L = r.info;
+  no3d(); backdrop('city' + story.cityOf(L.ten));
   const pw = power();
   const weakest = GYM_STATS.slice().sort((a, b) => save.stats[a] - save.stats[b])[0];
   const sub = L.type === 'crowd' ? T('loss.subtitle.waves', level, r.wave, save.attempts[level] || 1) : T('loss.subtitle.duel', level, L.rivalName, save.attempts[level] || 1);
-  mount(`
-    <div class="abs" style="left:24px;top:24px;width:${Math.min(380, S.W * 0.44)}px">
+  const foe = L.type === 'crowd' ? `./img/rivals/face/${crowdLooks(L.city).normal[0]}.webp` : L.face;
+  mount(`<img class="lossface" src="${foe}" alt=""><div class="lossfade"></div>
+    <div class="abs" style="left:24px;top:30px;width:${Math.min(330, S.W * 0.4)}px">
       <div class="h1">${T('loss.title')}</div>
       <div class="small" style="margin-top:8px">${esc(sub)}</div>
       ${lost >= 2 ? `<div class="small gold" style="margin-top:6px">${T('loss.streak.ended', lost)}</div>` : ''}
@@ -928,7 +933,7 @@ screens.loss = ({ level, r, gold, lost }) => {
       <div class="row gap10" style="margin-top:14px"><button class="btn big grow" id="retry"><span class="num">${T('game.lose.button.retry')}</span><span class="lbl row gap4" style="color:#fff">${ic('bolt')}1</span></button>
         <button class="btn ghost" id="menu" style="height:56px"><span class="num">${T('game.button.menu')}</span></button></div>
     </div>
-    <div class="abs col gap8" style="right:24px;top:24px;width:340px">
+    <div class="abs col gap8" style="right:24px;bottom:22px;width:300px">
       <div class="lbl red">${T('loss.missing')}</div>
       <div class="small">${T('loss.weak', T('coach.stat.' + weakest), pts(save.stats[weakest]), T('loss.weak.lowest'))}</div>
       <button class="statrow pressable" data-go="gym" style="height:56px">${ic('dumbbell', 'l')}<div class="grow"><div class="body b6">${T('loss.gym.title', T('coach.stat.' + weakest))}</div><div class="small">${T('loss.gym.note', 1, 1, 2)}</div></div><span class="num">\u203a</span></button>
@@ -942,6 +947,7 @@ screens.loss = ({ level, r, gold, lost }) => {
 
 // ---------- store ----------
 screens.store = ({ tab = 'featured' } = {}) => {
+  if (tab !== 'currency') tab = 'featured';
   no3d(); backdrop('plain');
   const body = (it) => {
     const b = T(it.body);
@@ -956,9 +962,9 @@ screens.store = ({ tab = 'featured' } = {}) => {
   };
   mount(`${header(T('store.title'), wallet())}
     <div class="abs tabs" style="left:24px;top:60px">${['featured', 'currency'].map((t) => `<button class="${t === tab ? 'on' : ''}" data-tab="${t}"><span class="lbl" style="font-size:12px">${T('store.tab.' + t)}</span></button>`).join('')}</div>
-    <div class="abs row gap10 scrollx" style="left:24px;right:0;top:106px;padding-right:24px;align-items:stretch">${STORE.filter((s) => s.tab === tab).map((it) => {
+    <div class="abs row gap10 scrollx" style="left:24px;right:0;top:104px;padding-right:24px;align-items:stretch">${STORE.filter((s) => s.tab === tab).map((it) => {
       const owned = (it.id === 'ad_pass' && save.adPass) || (it.id === 'starter' && save.owned.starter);
-      return `<div class="shop"><div class="pic"><img src="./img/store/${it.img}.png" alt=""></div>
+      return `<div class="shop ${it.id === 'starter' ? 'star' : ''} ${owned ? 'got' : ''}"><div class="pic"><img src="./img/store/${it.img}.webp" alt=""></div>
         <div class="col gap6" style="padding:10px 12px;flex:1"><div class="num" style="font-size:22px">${it.title()}</div><div class="small" style="white-space:pre-line;flex:1">${esc(body(it)).split('\n')[0]}</div>
         <button class="btn sm center ${owned ? 'dis' : ''}" data-buy="${it.id}"><span class="num">${owned ? T('store.owned') : T('proto.buy_free')}</span></button></div></div>`;
     }).join('')}</div>
@@ -1226,30 +1232,39 @@ screens.gear = ({ tab = 'weapon', up = false } = {}) => {
 };
 
 // ---------- album ----------
+const cardArt = (k) => `./img/album/${k.slice(0, 2)}.webp`;
 screens.album = ({ tab = 0 } = {}) => {
   no3d(); backdrop('plain');
   const owned = ALBUM_KEYS.filter((k) => save.album[k]).length;
   const curLeague = Math.floor((save.maxLevel - 1) / 10);
   const keys = ALBUM_KEYS.slice(tab * 10, tab * 10 + 10);
+  const got = keys.filter((k) => save.album[k]).length;
+  let sel = Math.max(0, keys.findIndex((k) => save.album[k]));
+  // The picked card, large, with the back of the card under the portrait; a missing one keeps its secret.
+  const big = () => {
+    const k = keys[sel], have = save.album[k], tier = ALBUM_TIER(sel);
+    return `<div class="abig ${tier} ${have ? '' : 'miss'}"><img src="${cardArt(k)}" alt=""><div class="abig-t">
+      <div class="lbl" style="font-size:11px;color:var(--rar)">${T('album.rarity.' + tier)}${have ? ` <span class="muted">· ${T('album.detail.owned', have)}</span>` : ''}</div>
+      <div class="h2" style="margin-top:4px;font-size:25px;line-height:25px">${have ? T('album.card.' + k + '.name') : '???'}</div>
+      <div class="small" style="margin-top:5px;color:var(--text)">${have ? T('album.card.' + k + '.story') : T('album.detail.missing')}</div></div></div>`;
+  };
   mount(`${header(T('album.screen.title'), `<span class="small">${T('album.total', owned, ALBUM_KEYS.length, T('album.title.album'))}</span>`)}
-    <div class="abs tabs" style="left:24px;top:60px">${[0, 1, 2, 3].map((i) => {
+    <div class="abs tabs" style="left:24px;top:56px">${[0, 1, 2, 3].map((i) => {
       const n = ALBUM_KEYS.slice(i * 10, i * 10 + 10).filter((k) => save.album[k]).length, locked = i > curLeague;
       return `<button class="${i === tab ? 'on' : ''} ${locked ? 'lock' : ''}" data-tab="${i}"><span class="lbl" style="font-size:12px">${locked ? T('album.tab.locked', T('album.tab.' + i)) : T('album.tab.count', T('album.tab.' + i), n, 10)}</span></button>`;
     }).join('')}</div>
-    <div class="abs row gap8 scrollx" style="left:24px;right:0;top:106px;padding-right:24px">${keys.map((k, i) => {
+    <div class="abs" id="big" style="left:24px;top:100px;width:238px;bottom:14px">${big()}</div>
+    <div class="agrid">${keys.map((k, i) => {
       const have = save.album[k];
-      return `<button class="acard ${ALBUM_TIER(i)} ${have ? '' : 'miss'}" data-k="${k}"><div class="sil" style="${have ? 'background:linear-gradient(180deg,' + hex(CITY_TINTS[tab][i % 4]) + ',#141418)' : ''}"></div>
-        <div class="small" style="position:relative;font-size:10px">${T('album.rarity.' + ALBUM_TIER(i))}</div>
-        <div class="lbl" style="position:relative;font-size:11px;letter-spacing:.4px;line-height:13px">${have ? T('album.card.' + k + '.name') : '???'}</div>${have > 1 ? `<span class="pill" style="position:absolute;top:6px;right:6px">x${have}</span>` : ''}</button>`;
+      return `<button class="acard ${ALBUM_TIER(i)} ${have ? '' : 'miss'} ${i === sel ? 'sel' : ''}" data-i="${i}"><img src="${cardArt(k)}" alt=""><span class="acard-n">${have ? T('album.card.' + k + '.name') : '???'}</span>${have > 1 ? `<span class="pill" style="position:absolute;top:5px;right:5px">x${have}</span>` : ''}</button>`;
     }).join('')}</div>
-    <div class="abs small" id="story" style="left:24px;right:24px;top:256px">${T('album.detail.hint')}</div>
-    <div class="abs small" style="left:24px;right:24px;top:300px">${T('album.reward.goal', T('album.title.set.' + tab))}</div>`);
+    <div class="agoal"><div class="bar" style="height:4px;width:110px"><i style="width:${got * 10}%"></i></div><span class="small">${T('album.reward.goal', T('album.title.set.' + tab))}</span></div>`);
   on('#back', 'click', () => go('lobby'));
-  wireNav();
   on('[data-tab]', 'click', (e, el) => go('album', { tab: +el.dataset.tab }));
-  on('[data-k]', 'click', (e, el) => {
-    const k = el.dataset.k, have = save.album[k];
-    $('#story').innerHTML = have ? `<span class="body b6">${T('album.card.' + k + '.name')}</span> \u00b7 <span class="body">${T('album.card.' + k + '.story')}</span> <span class="small">\u00b7 ${T('album.detail.owned', have)}</span>` : `<span class="body">${T('album.detail.missing')}</span>`;
+  on('[data-i]', 'click', (e, el) => {
+    sel = +el.dataset.i;
+    ui.querySelectorAll('.acard').forEach((c, i) => c.classList.toggle('sel', i === sel));
+    $('#big').innerHTML = big();
   });
 };
 
@@ -1453,17 +1468,17 @@ screens.training = async ({ gym, stats, auto }) => {
 // ---------- settings ----------
 screens.settings = () => {
   no3d(); backdrop('plain');
-  const row = (k, val, detail, id, labels = ['settings.toggle.on', 'settings.toggle.off']) => `<div class="statrow" style="height:54px"><div class="grow"><div class="lbl">${T(k)}</div><div class="small">${detail}</div></div>
+  const row = (k, val, detail, id, labels = ['settings.toggle.on', 'settings.toggle.off']) => `<div class="statrow" style="height:72px"><div class="grow"><div class="lbl">${T(k)}</div><div class="small">${detail}</div></div>
     <button class="toggle ${val ? 'on' : ''}" id="${id}"><span class="lbl" style="font-size:12px">${T(val ? labels[0] : labels[1])}</span></button></div>`;
   mount(`${header(T('settings.title'))}
-    <div class="abs col gap8 scroll" style="left:24px;right:24px;top:62px;bottom:12px;max-width:640px">
+    <div class="abs setgrid scroll">
       ${row('settings.row.sound', save.settings.sound, T('settings.sound.detail'), 'snd')}
       ${row('settings.row.stick', save.settings.stick === 'left', T(save.settings.stick === 'left' ? 'settings.stick.left' : 'settings.stick.right'), 'stk', ['settings.toggle.left', 'settings.toggle.right'])}
       ${row('settings.row.vibration', save.settings.vibration, T('settings.vibration.detail'), 'vib')}
-      <div class="statrow" style="height:54px"><div class="grow"><div class="lbl">${T('settings.row.language')}</div><div class="small">${T('proto.lang')}</div></div></div>
-      <div class="row gap8"><button class="btn ghost sm grow center" id="cred"><span class="num">${T('settings.button.credits')}</span></button><button class="btn ghost sm grow center" id="char"><span class="num">${T('game.menu.character')}</span></button><button class="btn ghost sm grow center" id="reset"><span class="num red">${T('proto.reset')}</span></button></div>
-      <div class="small">${T('proto.keyboard')}</div>
-      <div class="small">${T('settings.hint')} \u00b7 ${T('proto.version')}</div>
+      <div class="statrow" style="height:72px"><div class="grow"><div class="lbl">${T('settings.row.language')}</div><div class="small">${T('proto.lang')}</div></div></div>
+      <div class="wide row gap10"><button class="btn ghost sm grow center" id="cred"><span class="num">${T('settings.button.credits')}</span></button><button class="btn ghost sm grow center" id="char"><span class="num">${T('game.menu.character')}</span></button><button class="btn ghost sm grow center" id="reset"><span class="num red">${T('proto.reset')}</span></button></div>
+      <div class="small wide">${T('proto.keyboard')}</div>
+      <div class="small wide">${T('settings.hint')} \u00b7 ${T('proto.version')}</div>
     </div>`);
   on('#back', 'click', () => go('lobby'));
   on('#snd', 'click', () => { save.settings.sound = !save.settings.sound; setSound(save.settings.sound); persist(); go('settings'); });
