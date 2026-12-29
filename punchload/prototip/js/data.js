@@ -1,0 +1,234 @@
+// Game data for the Punchload web prototype. Mirrors the Unity V1 rules in a simplified form.
+export let STR = {};
+export async function loadStrings() {
+  try { STR = await (await fetch('./strings.json')).json(); } catch (e) { STR = {}; }
+}
+export function T(key, ...args) {
+  let s = STR[key];
+  if (s === undefined) return key;
+  return s.replace(/\{(\d+)\}/g, (m, i) => (args[+i] !== undefined ? args[+i] : ''));
+}
+
+export const PAL = {
+  ground: 0x0A0A0C, floor: 0x2A2833, danger: 0xFF3B30, action: 0xE1252B, actionDark: 0x8E1418,
+  reward: 0xE8B04B, energy: 0x3DA89F, player: 0xFF9500, enemy: 0xD7263D, surface: 0x141418,
+  line: 0x2A2A31, gem: 0x8FC7E8, muted: 0x9A9AA3, text: 0xF4F4F6,
+};
+
+export const LEAGUE_COUNT = 6;
+export const LEVELS_PER_LEAGUE = 10;
+export const CHAMPION_MODEL = ['ChampionIstanbul', 'ChampionBerlin', 'ChampionRio', 'ChampionMarseille', null, null];
+export const CHAMPION_TINT = [null, null, null, null, 0x2E7D5B, 0x1B1B22];
+export const CITY_NAMES = [
+  ['Emre', 'Kemal', 'Burak', 'Aylin', 'Selin', 'Zeynep'],
+  ['Lukas', 'Felix', 'Leon', 'Lena', 'Mia', 'Hannah'],
+  ['Rafael', 'Bruno', 'Caio', 'Larissa', 'Camila', 'Beatriz'],
+  ['Yanis', 'Mathis', 'Sofiane', 'Nadia', 'Lea', 'Ines'],
+  ['Budi', 'Rizky', 'Agus', 'Putri', 'Sari', 'Wulan'],
+];
+// Outfit tints for the rivals that use the mannequin body (one family per city).
+export const CITY_TINTS = [
+  [0xD7263D, 0x8E1418, 0xB33A3A, 0x6E2A2A],
+  [0x3B5BA5, 0x2B3F73, 0x4E6CB8, 0x23314F],
+  [0x2E9D5B, 0x1F6E3F, 0x3DA89F, 0x227A5E],
+  [0x2F6FB0, 0xE8E6EE, 0x1E4A7A, 0x9AA7B8],
+  [0xC9862E, 0x8C5A1C, 0xD9A548, 0x6B4416],
+  [0x5A5A66, 0x2A2833, 0x3E3E48, 0x7A7A86],
+];
+export const OUTFITS = [
+  { key: 'orange', color: 0xFF9500 }, { key: 'teal', color: 0x3DA89F },
+  { key: 'white', color: 0xE8E6EE }, { key: 'yellow', color: 0xE8B04B },
+];
+export const MODELS = [
+  { id: 'FighterA', label: 'character.model.ready1' },
+  { id: 'FighterD', label: 'character.model.ready2' },
+  { id: 'Mannequin', label: 'character.model.custom' },
+];
+
+export function levelInfo(n) {
+  const league = Math.min(LEAGUE_COUNT - 1, Math.floor((n - 1) / LEVELS_PER_LEAGUE));
+  const stage = ((n - 1) % LEVELS_PER_LEAGUE) + 1;
+  let type = 'duel';
+  if (stage === 10) type = 'champion';
+  else if (stage === 5) type = 'mini_boss';
+  else if (stage === 2 || stage === 7) type = 'crowd';
+  const L = league;
+  const diff = 1 + 0.22 * L + 0.035 * (stage - 1);
+  let rivalName, rivalModel = 'Mannequin', rivalTint = null;
+  const tints = CITY_TINTS[L];
+  if (type === 'champion') {
+    rivalName = T('rival.boss.' + L);
+    rivalModel = CHAMPION_MODEL[L] || 'Mannequin';
+    rivalTint = CHAMPION_TINT[L];
+  } else {
+    const names = CITY_NAMES[Math.min(L, 4)];
+    const nick = (n * 7 + 3) % 12;
+    rivalName = T('rival.name.format', T('rival.nick.' + nick), names[(n * 5) % names.length]);
+    rivalTint = tints[(n * 3) % tints.length];
+  }
+  const waves = type === 'crowd' ? crowdWaves(L, stage) : null;
+  const power = Math.round(100 + 38 * (n - 1) + (type === 'champion' ? 40 : type === 'mini_boss' ? 20 : 0));
+  return { n, league: L, stage, type, diff, rivalName, rivalModel, rivalTint, waves, power };
+}
+
+function crowdWaves(L, stage) {
+  const extra = stage === 7 ? 1 : 0;
+  return [
+    { normal: 3 + extra, fast: 0, armored: 0 },
+    { normal: 3 + extra, fast: 1 + Math.min(L, 2), armored: 0 },
+    { normal: 2 + extra, fast: 1, armored: 1 + Math.min(L, 2) },
+  ];
+}
+
+export const RULE_KEY = { duel: 'duel', crowd: 'crowd', mini_boss: 'mini_boss', champion: 'champion' };
+
+// Fight tuning (seconds, metres, points). Rival numbers follow RivalBrain where it has them.
+export const TUNE = {
+  arenaX: 10.2, arenaZ: 5.7,
+  playerSpeed: 4.3, playerHp: 100,
+  punchReach: 1.9, kickReach: 2.1, attackRange: 1.7,
+  comboWindow: 0.75,
+  // After the 4th punch of a chain the player is open for a moment; brings the punch rate near the game's 2.5 a second.
+  comboRecover: 0.4,
+  punch: [
+    { clip: 'Mx_Jab', dmg: 7, contact: 0.12, stay: 0.22, name: 'jab' },
+    { clip: 'Mx_Cross', dmg: 9, contact: 0.14, stay: 0.24, name: 'cross' },
+    { clip: 'Mx_Hook', dmg: 12, contact: 0.17, stay: 0.26, name: 'hook' },
+    { clip: 'Mx_Uppercut', dmg: 16, contact: 0.2, stay: 0.32, name: 'uppercut' },
+  ],
+  kick: { clip: 'Mx_Kick', dmg: 9, contact: 0.2, stay: 0.32, cooldown: 2.6 },
+  dash: { dist: 3.6, time: 0.2, iframes: 0.28, cooldown: 1.2 },
+  shot: { dmg: 6, range: 9.5, rate: 0.28 },
+  rival: {
+    attackRange: 1.7, chaseBoost: 1.35,
+    windUp: 0.3, hitGap: 0.28, recover: 0.25, guardMin: 0.8, guardMax: 1.6, guardTaken: 0.25,
+    retreatMin: 0.4, retreatMax: 0.9, guardChance: 0.3, guardOnHit: 0.35,
+    // Poise (same as the game): this many hits inside the window and the rival throws a fast counter.
+    poiseHits: 3, poiseWindow: 1.4, counterWindUp: 0.25,
+    dashMin: 3, dashMax: 6, dashTime: 0.35, dashCd: 4, dashChance: 0.5,
+    speed: 3.0, guardSpeed: 0.5, strikeSpeed: 0.6, retreatSpeed: 0.8, dashSpeed: 4.3, dmg: { jab: 6, cross: 8, uppercut: 11, kick: 10 },
+    plainOdds: [30, 25, 30, 15, 0], advOdds: [20, 20, 25, 15, 20],
+  },
+  lastBreathHits: 5, lastBreathSeconds: 7,
+};
+
+// Clip timing (seconds in the Unity import) from ActionClips.cs; scaled to the GLB clip length at runtime.
+export const CLIP_TIMES = {
+  Mx_Jab: [0.2083, 0.5, 1.7917], Mx_Cross: [0.7083, 1.125, 2], Mx_Hook: [0.8333, 1.1667, 2.1667],
+  Mx_Uppercut: [0.375, 0.5833, 1.3333], Mx_Kick: [0.25, 0.6667, 1.5833], Mx_HitHeadLeft: [0, 0, 1.25],
+  Mx_HitHeadStraight: [0, 0, 1.25], Mx_HitBody: [0, 0, 1.2083], Mx_Block: [0, 0.2083, 1.75],
+  Mx_DodgeRight: [0, 0, 1.4167], Mx_Idle: [0, 0, 3.2917], Mx_KnockedOut: [0, 2.25, 4.9167],
+  Mx_GetUp: [0, 0, 8.3333], Mx_Victory: [0, 0, 4.5],
+};
+
+export const CARDS = [
+  { id: 'iron_fist', group: 'melee', rarity: 'common' },
+  { id: 'combo_master', group: 'melee', rarity: 'rare' },
+  { id: 'dash_strike', group: 'melee', rarity: 'common' },
+  { id: 'stun', group: 'melee', rarity: 'rare' },
+  { id: 'shockwave', group: 'melee', rarity: 'epic' },
+  { id: 'life_steal', group: 'survival', rarity: 'rare' },
+  { id: 'adrenaline', group: 'survival', rarity: 'common' },
+  { id: 'shield', group: 'survival', rarity: 'rare' },
+  { id: 'light_step', group: 'survival', rarity: 'common' },
+  { id: 'one_punch', group: 'bet', rarity: 'epic', risky: true },
+  { id: 'cage_match', group: 'bet', rarity: 'rare', risky: true },
+  { id: 'rapid_fire', group: 'weapon', rarity: 'common', crowdOnly: true },
+  { id: 'spare_magazine', group: 'weapon', rarity: 'common', crowdOnly: true },
+  { id: 'second_wind', group: 'survival', rarity: 'rare', crowdOnly: true },
+];
+
+export const GLOVES = [
+  { id: 'boxing', icon: 'BoxingGlove', dmg: 1, speed: 1, reach: 1, color: 0xE1252B, unlock: 1 },
+  { id: 'brass_knuckles', icon: 'BrassKnuckles', dmg: 1.3, speed: 0.85, reach: 1, color: 0xC9A24B, unlock: 6 },
+  { id: 'tiger_claw', icon: 'TigerClaw', dmg: 0.9, speed: 1.25, reach: 1, color: 0xFF9500, unlock: 12 },
+  { id: 'chain_wrap', icon: 'ChainWrap', dmg: 1.05, speed: 0.95, reach: 1.3, color: 0x9A9AA3, unlock: 18 },
+];
+export const WEAPONS = [
+  { id: 'pistol', icon: 'Pistol', ammo: 24, dmg: 6, rate: 0.28, unlock: 1 },
+  { id: 'shotgun', icon: 'Shotgun', ammo: 8, dmg: 16, rate: 0.7, unlock: 9 },
+  { id: 'machine_gun', icon: 'MachineGun', ammo: 60, dmg: 3.2, rate: 0.1, unlock: 15 },
+  { id: 'sniper', icon: 'Sniper', ammo: 6, dmg: 28, rate: 0.9, unlock: 24 },
+];
+export const SKILLS = [
+  { id: 'rage', icon: 'Rage' }, { id: 'roar', icon: 'Roar' }, { id: 'wall', icon: 'Wall' }, { id: 'magazine', icon: 'Magazine' },
+];
+
+export const STORE = [
+  { id: 'starter', img: 'Starter', tab: 'featured', title: () => T('store.starter.title'), body: 'store.starter.body', give: { energy: 5, gems: 120 } },
+  { id: 'weekly', img: 'WeeklyCard', tab: 'featured', title: () => T('store.weekly.title'), body: 'store.weekly.body', give: { energy: 2, gems: 20 } },
+  { id: 'ad_pass', img: 'AdPass', tab: 'featured', title: () => T('store.ad_pass.title'), body: 'store.ad_pass.body', give: { adPass: true } },
+  { id: 'silver', img: 'ChestSilver', tab: 'featured', title: () => T('store.silver.title'), body: 'store.silver.body', give: { gold: 600, gems: 10 } },
+  { id: 'piggy', img: 'PiggyBank', tab: 'featured', title: () => T('store.piggy.title'), body: 'store.piggy.body', give: { piggy: true } },
+  { id: 'energy1', img: 'Energy1', tab: 'currency', title: () => T('store.energy.title', 1), body: 'store.energy.body', give: { energy: 1 } },
+  { id: 'energy2', img: 'Energy2', tab: 'currency', title: () => T('store.energy.title', 3), body: 'store.energy.body', give: { energy: 3 } },
+  { id: 'full', img: 'FullEnergy', tab: 'currency', title: () => T('store.full_energy.title'), body: 'store.full_energy.body', give: { fullEnergy: true } },
+  { id: 'gems1', img: 'Gems1', tab: 'currency', title: () => T('store.gems.amount', 80), body: 'store.gems.base', give: { gems: 80 } },
+  { id: 'gems2', img: 'Gems2', tab: 'currency', title: () => T('store.gems.amount', 450), body: 'store.gems.bonus', give: { gems: 450 } },
+  { id: 'gems3', img: 'Gems3', tab: 'currency', title: () => T('store.gems.amount', 1000), body: 'store.gems.bonus', give: { gems: 1000 } },
+];
+
+export const PASS_TIERS = 30;
+export const PASS_POINTS_PER_TIER = 100;
+export const PASS_PAGE = 5;
+// Season fighter set (mirrors Unity SeasonSet and SeasonLooks): 12 season colours, 3 outfit colours each,
+// 4 victory moves, 6 hit colours and 4 ring entrances, each picked by the season number.
+export const SEASON_MAIN = [0xE1252B, 0x9FD8FF, 0x1A1A22, 0xD9A441, 0x5BD15B, 0x1E6FD9, 0xFF7A3D, 0x7B3FE4, 0xC9CBD6, 0x1FA37A, 0xFF3FA4, 0xB8653A];
+export const SEASON_RIM = [0xE8B04B, 0xFFFFFF, 0xE1252B, 0xFFF0C0, 0xD8FF7A, 0x7FD6FF, 0xFFD27A, 0xD7B8FF, 0xFFFFFF, 0x9DF5D1, 0xFFC2E2, 0xFFB27A];
+export const HIT_TINTS = ['#FF6A1E', '#7FD6FF', '#8BFF4A', '#B06BFF', '#E8B04B', '#FF3FA4'];
+export const OUTFIT_TIERS = [1, 10, 30];
+const wrap = (v, n) => ((v % n) + n) % n;
+export const seasonSet = (season) => ({ look: wrap(season, 12), move: wrap(season, 4), hit: wrap(season + 1, 6), entrance: wrap(season + 2, 4) });
+const luma = (c) => (0.2126 * ((c >> 16) & 255) + 0.7152 * ((c >> 8) & 255) + 0.0722 * (c & 255)) / 255;
+// Main and trim colour of one outfit variant: 0 the season colour, 1 night, 2 gold.
+export function outfitColors(season, variant) {
+  const look = wrap(season, 12), main = SEASON_MAIN[look], rim = SEASON_RIM[look];
+  if (variant === 1) return { main: 0x101014, trim: luma(main) < 0.2 ? rim : main };
+  if (variant === 2) return { main: 0xE8B04B, trim: luma(main) > 0.55 ? 0x101014 : main, glove: 0xE8B04B };
+  return { main, trim: rim };
+}
+export function passReward(tier, lane, season = 1) {
+  // tier is 1-based. Free lane: gold, energy and a chest every fifth tier. Paid lane: the season fighter set.
+  if (lane === 'free') {
+    if (tier % 5 === 0) return tier === 30 ? { chest: 'gold', gold: 900, gems: 25 } : tier >= 15 ? { chest: 'silver', gold: 450, gems: 10 } : { chest: 'bronze', gold: 220, gems: 5 };
+    if (tier % 2 === 0) return { energy: 5 };
+    return { gold: 150 + tier * 10 };
+  }
+  const set = seasonSet(season);
+  switch (tier) {
+    case 1: return { outfit: 0 };
+    case 5: return { hit: set.hit };
+    case 10: return { outfit: 1 };
+    case 15: return { move: set.move };
+    case 20: return { entrance: set.entrance };
+    case 25: return { chest: 'gold', gold: 900, gems: 25 };
+    case 30: return { outfit: 2 };
+  }
+  if (tier % 5 === 3) return { chest: 'silver', gold: 450, gems: 10 };
+  if (tier % 2 === 1) return { gems: 15 };
+  return { gold: 300 + tier * 20 };
+}
+// The fighter's look from the season set: what a worn (or tried-on) outfit paints, or null when nothing is worn.
+export function passLook(save, tryVariant = -1) {
+  const worn = save.set && save.set.worn ? save.set.worn.outfit : -1;
+  const v = tryVariant >= 0 ? tryVariant : worn;
+  if (v == null || v < 0) return save.passGlove ? { glove: 0x3DA89F } : null;
+  const c = outfitColors(save.pass.season, v);
+  return { glove: c.glove != null ? c.glove : c.main, robe: c.main, trim: c.trim, band: c.main };
+}
+export const isCosmetic = (r) => r.outfit != null || r.hit != null || r.move != null || r.entrance != null;
+
+export const ALBUM_KEYS = [
+  '00.cemil', '01.elif', '02.tayfun', '03.riza', '04.nuri', '05.mahmut', '06.deniz', '07.sami', '08.hulya', '09.ayla',
+  '10.burak', '11.leyla', '12.hakan', '13.can', '14.ozan', '15.gul', '16.ece', '17.kemal', '18.selin', '19.kaan',
+  '20.yusuf', '21.zeynep', '22.erol', '23.arda', '24.huseyin', '25.nazli', '26.asli', '27.levent', '28.oguz', '29.nermin',
+  '30.kenji', '31.lucas', '32.aigerim', '33.somchai', '34.ingrid', '35.marcus', '36.mei', '37.diego',
+];
+
+export const GYM_STATS = ['power', 'stamina', 'speed', 'agility', 'accuracy'];
+
+export const DAILY = [
+  { id: 'clear', goal: 2, key: 'task.clear_levels' },
+  { id: 'punch_ko', goal: 3, key: 'task.punch_knockouts' },
+  { id: 'gym', goal: 1, key: 'task.gym_sessions' },
+];

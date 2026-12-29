@@ -1,0 +1,837 @@
+// The fight: duel, crowd waves and the prologue final. Logic coordinates: lx = screen right, lz = into the screen.
+// World coordinates mirror x (the camera looks down +z, so screen right is -x).
+import { THREE, Ring, makeFighter, preloadBody, slowMo, view } from './engine.js';
+import { TUNE, CARDS, T, levelInfo, GLOVES, WEAPONS, OUTFITS, passLook } from './data.js';
+import { sfx } from './sfx.js';
+
+const R = TUNE.rival;
+const rand = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const wx = (lx) => -lx;
+
+let ring = null;
+export function getRing() { if (!ring) ring = new Ring(); return ring; }
+
+// Crowd fights carry the gun only when the player took the gun booster on the brief.
+const gunTakenOf = (o) => o.gunTaken !== false;
+
+export class Fight {
+  // opts: { level, save, prologue, onEnd(result) , ui }
+  constructor(opts) {
+    this.o = opts; this.ui = opts.ui; this.save = opts.save;
+    this.info = opts.prologue ? prologueInfo() : levelInfo(opts.level);
+    this.t = 0; this.state = 'loading'; this.enemies = []; this.cards = []; this.picked = false;
+    this.stats = { dmg: 0, hits: 0, swings: 0, maxCombo: 0, combo: 0, punchKo: 0, kicks: 0 };
+    this.input = { x: 0, z: 0, attack: false, dash: false, kick: false };
+    this.waveIndex = 0; this.pending = [];
+    this.excite = 0.2; this.timeScale = 1;
+    this.lastBreath = null; this.lastBreathUsed = false; this.revived = false;
+    this.camPos = new THREE.Vector3(0, 7, -9.5); this.camLook = new THREE.Vector3();
+    this.tmp = new THREE.Vector3();
+  }
+
+  async start() {
+    const r = getRing();
+    this.ring = r;
+    await r.build();
+    const s = this.save;
+    const pro = !!this.info.prologue;
+    const glove = pro ? GLOVES[0] : GLOVES.find((g) => g.id === s.glove) || GLOVES[0];
+    const weapon = pro ? WEAPONS.find((w) => w.id === 'machine_gun') : WEAPONS.find((w) => w.id === s.weapon) || WEAPONS[0];
+    this.glove = glove; this.weapon = weapon;
+    const model = pro ? 'FighterA' : s.model || 'FighterA';
+    const outfit = model === 'Mannequin' ? (OUTFITS.find((o) => o.key === s.outfit) || OUTFITS[0]).color : null;
+    const look = pro ? null : passLook(s);
+    const p = await makeFighter(model, { tint: outfit, glove: look ? look.glove : glove.color, robe: look && look.robe, trim: look && look.trim, band: look && look.band, robeOn: false });
+    const st = pro ? { stamina: 4, speed: 4, power: 4, agility: 4, accuracy: 4 } : s.stats;
+    this.player = this.makeActor(p, {
+      side: 'player', hp: TUNE.playerHp + st.stamina * 6 + ((pro ? 40 : s.level) - 1) * 2,
+      speed: TUNE.playerSpeed * (1 + st.speed * 0.02),
+      power: (1 + st.power * 0.04 + ((pro ? 40 : s.level) - 1) * 0.01) * glove.dmg * (this.info.prologue ? 3 : 1),
+    });
+    this.player.lx = 0; this.player.lz = -2.4;
+    // Ring duels are fists only; guns come out in the cage (crowd) and the prologue.
+    this.ammo = this.info.prologue ? 60 : this.info.type === 'crowd' && gunTakenOf(this.o) ? weapon.ammo : 0;
+    this.ammoMax = this.ammo;
+    this.r.scene.add(p.root);
+    // Ringside crew.
+    try {
+      const [ref, coach] = await Promise.all([makeFighter('Referee'), makeFighter('Coach')]);
+      ref.gloves.forEach((g) => (g.visible = false)); coach.gloves.forEach((g) => (g.visible = false));
+      ref.setBase('Idle_Loop'); coach.setBase('Idle_Talking_Loop');
+      ref.root.position.set(wx(-12.6), -0.6, 7.6); ref.face(Math.PI * 0.85, true);
+      coach.root.position.set(wx(-12.4), -0.6, -7.9); coach.face(-Math.PI * 0.2, true);
+      this.crew = [ref, coach]; this.crew.forEach((c) => this.r.scene.add(c.root));
+    } catch (e) { this.crew = []; }
+    const I = this.info;
+    if (I.type === 'crowd' || I.prologue) {
+      this.waves = I.waves.map((w) => w);
+      await preloadBody('Mannequin');
+      if (I.prologue) await preloadBody(I.bossModel);
+      this.queueWave(0);
+    } else {
+      await this.spawnRival();
+    }
+    r.setScreens(I.prologue ? T('game.prologue.sign') : T('league.' + I.league), I.type === 'crowd' ? T('brief.rule.crowd.title').replace('Kural: ', '') : I.rivalName);
+    r.activate((dt, rdt) => this.update(dt, rdt));
+    this.placeCamera(true);
+    this.state = 'intro'; this.t = 0;
+    this.ui.onIntro(this);
+    // Ring entrance from the Arena Pass: ring duels only, never the prologue or a crowd level.
+    const ent = s.set && s.set.worn ? s.set.worn.entrance : -1;
+    this.entrance = !I.prologue && I.type !== 'crowd' && ent >= 0;
+    if (this.entrance) { this.player.f.setRobe(true); if (this.ui.entrance) this.ui.entrance(this, ent); sfx.crowd(0.6); }
+    sfx.crowd(0.5);
+  }
+
+  get r() { return this.ring; }
+
+  makeActor(f, o) {
+    return {
+      f, side: o.side, hp: o.hp, max: o.hp, speed: o.speed || 3, power: o.power || 1,
+      lx: 0, lz: 0, vx: 0, vz: 0, yaw: 0, state: 'idle', st: 0, busy: 0, combo: 0, comboT: 0, queued: false,
+      iframes: 0, dashCd: 0, kickCd: 0, shotCd: 0, guard: false, dazed: 0, stun: 0, kind: o.kind || 'normal',
+      ai: o.ai || null, dead: false, contactAt: -1, contact: null, dashT: 0, dashDir: [0, 0], shield: 0, entering: 0,
+    };
+  }
+
+  async spawnRival() {
+    const I = this.info;
+    const f = await makeFighter(I.rivalModel, { tint: I.rivalTint, glove: 0x1C1B22 });
+    const boss = I.type === 'champion', mini = I.type === 'mini_boss';
+    const hp = Math.round((70 + 9 * I.stage) * I.diff * (boss ? 2.1 : mini ? 1.5 : 1));
+    const a = this.makeActor(f, { side: 'rival', hp, speed: R.speed * (boss ? 1.12 : mini ? 1.06 : 1), power: I.diff * (boss ? 1.25 : mini ? 1.12 : 1), kind: boss ? 'boss' : mini ? 'mini' : 'normal' });
+    a.adv = boss || mini || I.league >= 2;
+    a.lx = 0; a.lz = 2.6; a.ai = { s: 'approach', t: 0, plan: [], dashCd: 2 };
+    this.r.scene.add(f.root);
+    this.enemies.push(a);
+    this.rival = a;
+  }
+
+  queueWave(i) {
+    const w = this.waves[i];
+    this.pending = [];
+    for (let k = 0; k < (w.normal || 0); k++) this.pending.push('normal');
+    for (let k = 0; k < (w.fast || 0); k++) this.pending.splice(1 + k * 2, 0, 'fast');
+    for (let k = 0; k < (w.armored || 0); k++) this.pending.push('armored');
+    if (w.boss) this.pending.push('boss');
+    this.waveIndex = i; this.waveTotal = this.pending.length; this.spawnT = 0.2;
+    if (i > 0) this.ui.banner(w.boss ? T('game.wave.boss') : T('game.wave', i + 1), w.boss ? 'gold' : '');
+  }
+
+  async spawnCrowdEnemy(kind) {
+    const I = this.info;
+    const isBoss = kind === 'boss';
+    const tints = { normal: I.rivalTint || 0xD7263D, fast: 0xFF9500, armored: 0x5A5A66, boss: I.bossTint };
+    const f = await makeFighter(isBoss ? I.bossModel : 'Mannequin', { tint: isBoss ? I.bossTint : tints[kind], glove: 0x1C1B22 });
+    const base = (26 + 4 * I.stage) * I.diff;
+    const hp = Math.round(isBoss ? I.bossHp : kind === 'armored' ? base * 1.8 : kind === 'fast' ? base * 0.8 : base);
+    const a = this.makeActor(f, { side: 'rival', hp, kind, speed: R.speed * (kind === 'fast' ? 1.45 : kind === 'armored' ? 0.8 : 0.95) * (isBoss ? 1.2 : 1), power: I.diff * (kind === 'armored' ? 1.2 : 0.8) * (isBoss ? 1.6 : 1) });
+    if (kind === 'armored') f.root.scale.setScalar(1.08);
+    if (kind === 'fast') f.root.scale.setScalar(0.94);
+    // Enter from the ring corners away from the player.
+    const corners = [[-9.5, 5], [9.5, 5], [-9.5, -5], [9.5, -5], [0, 5.5]];
+    corners.sort((c1, c2) => dist2(c2[0], c2[1], this.player.lx, this.player.lz) - dist2(c1[0], c1[1], this.player.lx, this.player.lz));
+    const c = corners[Math.floor(Math.random() * 2)];
+    a.lx = c[0]; a.lz = c[1]; a.entering = 0.6;
+    a.ai = { s: 'approach', t: rand(0, 0.5), plan: [], dashCd: 3 };
+    a.adv = isBoss;
+    this.r.scene.add(f.root);
+    this.enemies.push(a);
+    if (isBoss) { this.rival = a; this.ui.bossIn(a, I.bossName); }
+  }
+
+  // ---------- main update ----------
+  update(dt, rdt) {
+    this.t += dt;
+    const P = this.player;
+    if (this.state === 'intro') {
+      this.introCam(rdt);
+      this.animate(dt);
+      if (this.t > 2.6) this.go();
+      return;
+    }
+    if (this.state === 'cards' || this.state === 'paused' || this.state === 'revive') { this.animate(0); this.placeCamera(false, rdt); return; }
+    if (this.state === 'fight') {
+      this.playerUpdate(dt);
+      for (const e of this.enemies) if (!e.dead) this.enemyUpdate(e, dt);
+      this.separate();
+      this.spawnUpdate(dt);
+      this.lastBreathUpdate(dt);
+      this.checkCards();
+      if (this.info.prologue) this.prologueUpdate(dt);
+    } else if (this.state === 'ko' || this.state === 'won' || this.state === 'lost' || this.state === 'fall') {
+      this.endUpdate(dt);
+    }
+    this.animate(dt);
+    this.fxUpdate(rdt);
+    if (this.gunShown > 0) { this.gunShown -= dt; if (this.gunShown <= 0) { this.player.f.hideGun(); } }
+    this.placeCamera(false, rdt);
+    this.excite = Math.max(0.15, this.excite - dt * 0.15);
+    this.r.crowdBounce(this.t, this.excite);
+    this.ui.hud(this);
+  }
+
+  go() {
+    if (this.entrance) { this.player.f.setRobe(false); this.entrance = false; }
+    this.state = 'fight'; this.t = 0; this.fightStart = performance.now();
+    this.ui.banner(this.info.prologue ? T('game.prologue.level') : this.info.type === 'crowd' ? T('game.wave', 1) : T('fight.button.attack') + '!', '');
+    sfx.bell();
+  }
+
+  animate(dt) {
+    const all = [this.player, ...this.enemies];
+    for (const a of all) {
+      a.f.root.position.set(wx(a.lx), 0, a.lz);
+      a.f.update(dt);
+    }
+    if (this.crew) for (const c of this.crew) c.update(dt);
+  }
+
+  introCam(dt) {
+    const tgt = this.rival || this.enemies[0] || this.player;
+    const k = Math.min(1, this.t / 2.6);
+    const ang = -0.9 + k * 0.9;
+    const cx = wx(tgt.lx) + Math.sin(ang) * 4.2, cz = tgt.lz - Math.cos(ang) * 4.2;
+    const pos = new THREE.Vector3(cx, 1.7 + k * 2.5, cz);
+    if (k > 0.75) { const m = (k - 0.75) / 0.25; this.camGoal(this.tmp); pos.lerp(this.tmp, m * m); }
+    this.r.camera.position.copy(pos);
+    this.r.camera.lookAt(wx(tgt.lx * (1 - k * 0.5)), 1.2, tgt.lz * (1 - k * 0.3));
+    for (const e of this.enemies) e.f.face(Math.atan2(wx(this.player.lx - e.lx), this.player.lz - e.lz));
+  }
+
+  camGoal(out) {
+    const P = this.player;
+    let fx = P.lx, fz = P.lz;
+    const t = this.nearestEnemy(P, 99);
+    if (t) { fx += (t.lx - P.lx) * 0.35; fz += (t.lz - P.lz) * 0.35; }
+    return out.set(wx(fx), 7, fz - 9.5);
+  }
+
+  placeCamera(instant, dt = 0.016) {
+    const P = this.player;
+    if (!P) return;
+    const goal = this.camGoal(this.tmp);
+    if (this.state === 'won' || this.state === 'fall') {
+      // Close shot on the winner (or the falling player).
+      const yaw = P.f.yaw;
+      goal.set(wx(P.lx) + Math.sin(yaw) * 3.4, 1.8, P.lz + Math.cos(yaw) * 3.4);
+    }
+    const k = instant ? 1 : 1 - Math.exp(-6 * dt);
+    this.camPos.lerp(goal, k);
+    const lookGoal = this.state === 'won' || this.state === 'fall' ? new THREE.Vector3(wx(P.lx), 1.2, P.lz) : new THREE.Vector3(goal.x, 0.9, goal.z + 9.5 + 2.2);
+    if (instant) this.camLook.copy(lookGoal); else this.camLook.lerp(lookGoal, k);
+    this.r.camera.position.copy(this.camPos);
+    if (this.shake > 0) { this.shake -= dt; const s = this.shake * 0.5; this.r.camera.position.x += rand(-s, s); this.r.camera.position.y += rand(-s, s); }
+    this.r.camera.lookAt(this.camLook);
+  }
+
+  nearestEnemy(from, maxD) {
+    let best = null, bd = maxD * maxD;
+    for (const e of this.enemies) {
+      if (e.dead || e.entering > 0.3) continue;
+      const d = dist2(e.lx, e.lz, from.lx, from.lz);
+      if (d < bd) { bd = d; best = e; }
+    }
+    return best;
+  }
+
+  // ---------- player ----------
+  playerUpdate(dt) {
+    const P = this.player, inp = this.input, f = P.f;
+    P.busy = Math.max(0, P.busy - dt); P.iframes = Math.max(0, P.iframes - dt);
+    P.dashCd = Math.max(0, P.dashCd - dt); P.kickCd = Math.max(0, P.kickCd - dt); P.shotCd = Math.max(0, P.shotCd - dt);
+    P.comboT -= dt; if (P.comboT <= 0) P.combo = 0;
+    this.stats.comboT = (this.stats.comboT || 0) - dt; if (this.stats.comboT <= 0) this.stats.combo = 0;
+    if (P.stun > 0) { P.stun -= dt; return; }
+    // Contact of a running strike.
+    if (P.contact && this.t >= P.contactAt) { this.resolvePlayerHit(P.contact); P.contact = null; }
+    // Dash.
+    if (P.dashT > 0) {
+      P.dashT -= dt;
+      const sp = TUNE.dash.dist / TUNE.dash.time;
+      P.lx += P.dashDir[0] * sp * dt; P.lz += P.dashDir[1] * sp * dt;
+      this.bound(P);
+      return;
+    }
+    const mx = inp.x, mz = inp.z, mag = Math.hypot(mx, mz);
+    const target = this.nearestEnemy(P, 12);
+    // Facing: toward the nearest enemy when close or attacking, otherwise toward the move.
+    if (inp.dash && P.dashCd <= 0 && !this.mods.noDash) {
+      inp.dash = false;
+      let dx = mx, dz = mz;
+      if (mag < 0.2) { if (target) { dx = target.lx - P.lx; dz = target.lz - P.lz; } else { dx = Math.sin(P.yawL || 0); dz = Math.cos(P.yawL || 0); } }
+      const l = Math.hypot(dx, dz) || 1;
+      P.dashDir = [dx / l, dz / l]; P.dashT = TUNE.dash.time; P.iframes = TUNE.dash.iframes;
+      P.dashCd = TUNE.dash.cooldown * (this.mods.lightStep ? 0.7 : 1) * (1 - (this.info.prologue ? 4 : this.save.stats.agility) * 0.015);
+      P.dashStrike = this.mods.dashStrike ? 0.9 : 0;
+      f.oneShot('Mx_DodgeRight', { from: 0.15, speed: 2.2, hold: 0.32, fade: 0.04 });
+      this.faceDir(P, P.dashDir[0], P.dashDir[1]);
+      sfx.whoosh();
+      if (P.contact) P.contact = null;
+      return;
+    }
+    if (inp.kick && P.kickCd <= 0 && P.busy <= 0.05) {
+      inp.kick = false;
+      {
+        P.kickCd = TUNE.kick.cooldown; P.busy = TUNE.kick.contact + TUNE.kick.stay * 0.8;
+        if (target) this.faceTo(P, target, true);
+        f.strike('Mx_Kick', TUNE.kick.contact, TUNE.kick.stay);
+        P.contact = { type: 'kick' }; P.contactAt = this.t + TUNE.kick.contact;
+        this.ui.cooldown('kick', TUNE.kick.cooldown);
+      }
+    }
+    if (inp.attack) {
+      if (P.busy <= 0.08) {
+        inp.attack = false;
+        const reach = TUNE.punchReach * this.glove.reach;
+        if (target && Math.sqrt(dist2(target.lx, target.lz, P.lx, P.lz)) <= reach + 0.6) {
+          this.faceTo(P, target, true);
+          const maxCombo = this.mods.streetFighter ? 4 : 4;
+          const p = TUNE.punch[P.combo % maxCombo];
+          const spd = this.glove.speed;
+          f.strike(p.clip, p.contact / spd, p.stay / spd);
+          P.busy = (p.contact + p.stay * 0.55) / spd + (P.combo % maxCombo === 3 ? TUNE.comboRecover : 0);
+          P.contact = { type: 'punch', p, idx: P.combo % maxCombo }; P.contactAt = this.t + p.contact / spd;
+          P.combo++; P.comboT = TUNE.comboWindow;
+          this.stats.swings++;
+          sfx.swing();
+        } else if (target && this.ammo > 0 && P.shotCd <= 0 && Math.sqrt(dist2(target.lx, target.lz, P.lx, P.lz)) <= TUNE.shot.range) {
+          this.shoot(target);
+        } else if (!target || this.ammo <= 0) {
+          // Swing at the air.
+          const p = TUNE.punch[P.combo % 4];
+          f.strike(p.clip, p.contact, p.stay); P.busy = p.contact + p.stay * 0.55;
+          P.contact = { type: 'punch', p, idx: P.combo % 4 }; P.contactAt = this.t + p.contact;
+          P.combo++; P.comboT = TUNE.comboWindow; this.stats.swings++; sfx.swing();
+          if (this.ammo <= 0 && target && Math.random() < 0.3) this.ui.float(P, T('game.float.no_ammo'), 'muted');
+        } else inp.attack = false;
+      }
+    }
+    // Movement.
+    const slowK = P.busy > 0 ? 0.3 : 1;
+    let speed = P.speed * slowK * (this.mods.adrenaline && P.hp < P.max * 0.3 ? 1.4 : 1);
+    P.lx += mx * speed * dt; P.lz += mz * speed * dt;
+    this.bound(P);
+    if (P.busy <= 0) {
+      if (target && dist2(target.lx, target.lz, P.lx, P.lz) < 30) this.faceTo(P, target);
+      else if (mag > 0.15) this.faceDir(P, mx, mz);
+    }
+    f.setBase('Mx_Idle', mag > 0.15 ? 1.5 : 1);
+  }
+
+  faceDir(a, dx, dz) { a.yawL = Math.atan2(dx, dz); a.f.face(Math.atan2(wx(dx), dz)); }
+  faceTo(a, b, instant) { const dx = b.lx - a.lx, dz = b.lz - a.lz; a.yawL = Math.atan2(dx, dz); a.f.face(Math.atan2(wx(dx), dz), instant); }
+  bound(a) { a.lx = clamp(a.lx, -TUNE.arenaX, TUNE.arenaX); a.lz = clamp(a.lz, -TUNE.arenaZ, TUNE.arenaZ); }
+
+  shoot(target) {
+    const P = this.player;
+    this.faceTo(P, target, true);
+    this.ammo--; P.shotCd = this.weapon.rate * (this.mods.rapidFire ? 0.7 : 1);
+    P.busy = 0.16;
+    // Aim pose: arm out and held while the trigger is pulled, gun in the hand.
+    P.f.holdGun(this.weapon.id);
+    this.gunShown = 0.7;
+    P.f.strike('Mx_Jab', 0.06, Math.max(0.3, this.weapon.rate + 0.12));
+    P.f.update(0);
+    const from = new THREE.Vector3(); P.f.muzzleWorld(from);
+    const to = new THREE.Vector3(wx(target.lx) + rand(-0.12, 0.12), rand(1.1, 1.45), target.lz + rand(-0.12, 0.12));
+    this.tracer(from, to);
+    sfx.shot();
+    let dmg = this.weapon.dmg * (1 + (this.info.prologue ? 4 : this.save.stats.accuracy) * 0.04) * (this.info.prologue ? 3 : 1);
+    if (target.kind === 'armored') dmg *= 0.5;
+    if (this.mods.lastRounds && this.ammo < 3) dmg *= 2;
+    this.damageEnemy(target, dmg, 'shot');
+    if (this.ammo === 0) this.ui.float(P, T('hud.ammo.empty'), 'red');
+  }
+
+  // Bullet: a bright slug that flies from the muzzle, a fading trail, a muzzle flash and sparks on impact.
+  tracer(a, b) {
+    if (!this.fx) this.fx = [];
+    const scene = this.r.scene;
+    const dir = new THREE.Vector3().subVectors(b, a), len = dir.length(); dir.normalize();
+    const add = (o, life, upd) => { scene.add(o); this.fx.push({ o, t: 0, life, upd }); };
+    const glow = (c, op) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: op, blending: THREE.AdditiveBlending, depthWrite: false });
+    // Muzzle flash: a star of two crossed cones plus a bright core.
+    const flash = new THREE.Group();
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.32, 6, 1, true), glow(0xffc46b, 0.95));
+    cone.rotation.x = Math.PI / 2; cone.position.z = 0.16; flash.add(cone);
+    const core = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), glow(0xfff2c8, 1)); flash.add(core);
+    flash.position.copy(a); flash.lookAt(b); flash.rotateZ(Math.random() * Math.PI);
+    add(flash, 0.06, (f, k) => { f.scale.setScalar(1 + k * 0.6); f.children.forEach((m) => { m.material.opacity = 1 - k; }); });
+    // The slug itself.
+    const slug = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.55, 6), glow(0xffe08a, 1));
+    slug.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+    const travel = Math.max(0.05, len / 70);
+    slug.position.copy(a);
+    add(slug, travel, (o, k) => { o.position.copy(a).addScaledVector(dir, len * k); });
+    // Thin trail that fades behind the slug.
+    const tg = new THREE.BufferGeometry().setFromPoints([a, b]);
+    const trail = new THREE.Line(tg, new THREE.LineBasicMaterial({ color: 0xffb347, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }));
+    add(trail, travel + 0.12, (o, k) => { o.material.opacity = 0.55 * (1 - k); });
+    // Sparks where it lands.
+    this.fx.push({ t: 0, life: travel, upd: (o, k, done) => {
+      if (!done) { return; }
+      for (let i = 0; i < 7; i++) {
+        const sp = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.03, 0.09), glow(i % 2 ? 0xffd27a : 0xff7a2a, 1));
+        sp.position.copy(b);
+        const v = new THREE.Vector3(rand(-1, 1), rand(0, 1.2), rand(-1, 1)).addScaledVector(dir, -1.2).normalize().multiplyScalar(rand(2.5, 4.5));
+        sp.lookAt(b.clone().add(v));
+        add(sp, 0.22, (o2, k2) => { o2.position.addScaledVector(v, 0.016); v.y -= 0.25; o2.material.opacity = 1 - k2; });
+      }
+    } });
+  }
+
+  fxUpdate(dt) {
+    if (!this.fx || !this.fx.length) { return; }
+    const keep = [];
+    for (const f of this.fx.slice()) {
+      f.t += dt;
+      const k = Math.min(1, f.t / f.life), done = f.t >= f.life;
+      if (f.upd) { f.upd(f.o, k, done); }
+      if (done) {
+        if (f.o) { f.o.removeFromParent(); f.o.traverse((m) => { if (m.geometry) { m.geometry.dispose(); } if (m.material) { m.material.dispose(); } }); }
+      } else { keep.push(f); }
+    }
+    // Effects added during this pass were pushed to this.fx; keep them too.
+    const added = this.fx.filter((f) => f.t === 0 && !keep.includes(f));
+    this.fx = keep.concat(added);
+  }
+
+  resolvePlayerHit(c) {
+    const P = this.player;
+    const reach = (c.type === 'kick' ? TUNE.kickReach : TUNE.punchReach) * this.glove.reach;
+    const yaw = P.yawL || 0, fx = Math.sin(yaw), fz = Math.cos(yaw);
+    let hitAny = false;
+    const targets = this.enemies.filter((e) => !e.dead && e.entering <= 0.3);
+    targets.sort((a, b) => dist2(a.lx, a.lz, P.lx, P.lz) - dist2(b.lx, b.lz, P.lx, P.lz));
+    for (const e of targets) {
+      const dx = e.lx - P.lx, dz = e.lz - P.lz, d = Math.hypot(dx, dz);
+      if (d > reach + 0.35) continue;
+      if (d > 0.3 && (dx * fx + dz * fz) / d < 0.35) continue;
+      hitAny = true;
+      if (c.type === 'kick') {
+        this.stats.kicks++;
+        let dmg = TUNE.kick.dmg * P.power;
+        if (e.guard) { e.guard = false; e.f.guard(false); e.dazed = 1.3; e.ai.s = 'dazed'; e.ai.t = 1.3; this.ui.float(e, T('game.float.guard_break'), 'gold'); this.o.onTask && this.o.onTask('kick'); sfx.crack(); }
+        this.damageEnemy(e, dmg, 'kick');
+        this.push(e, dx / (d || 1), dz / (d || 1), 1.1);
+      } else {
+        let dmg = c.p.dmg * P.power;
+        if (this.mods.ironFist) dmg *= 1.4;
+        if (this.mods.comboMaster && c.idx === 2) dmg *= 3;
+        if (this.mods.onePunch) dmg *= 3;
+        if (P.dashStrike > 0) { dmg *= 2; P.dashStrike = 0; this.ui.float(e, T('game.float.dash_strike'), 'teal'); }
+        if (this.mods.crowdPleaser) dmg *= 1 + 0.05 * this.mods.crowdPleaser;
+        if (e.dazed > 0) dmg *= 1.5;
+        if (e.guard) {
+          dmg *= R.guardTaken; this.ui.float(e, T('game.float.block'), 'muted'); sfx.block();
+        } else {
+          sfx.punch(c.idx);
+          if (this.mods.stun && Math.random() < 0.2) e.stun = 1;
+          if (this.mods.lifeSteal) P.hp = Math.min(P.max, P.hp + dmg * 0.05);
+        }
+        this.punchCount = (this.punchCount || 0) + 1;
+        if (this.mods.shockwave && this.punchCount % 5 === 0) {
+          for (const o of targets) if (o !== e && dist2(o.lx, o.lz, P.lx, P.lz) < 9) this.damageEnemy(o, dmg * 0.5, 'punch');
+        }
+        this.damageEnemy(e, dmg, 'punch', c.idx);
+        if (c.idx === 3) this.push(e, dx / (d || 1), dz / (d || 1), 0.8);
+      }
+      if (this.info.type !== 'crowd' && !this.glove.id.startsWith('chain')) break;
+      if (this.glove.id !== 'chain_wrap') break;
+    }
+    if (hitAny) {
+      this.stats.hits++;
+      this.stats.combo++; this.stats.comboT = 1.2; this.stats.maxCombo = Math.max(this.stats.maxCombo, this.stats.combo);
+      if (this.stats.combo >= 3) this.ui.combo(this.stats.combo);
+      if (this.lastBreath) { this.lastBreath.hits++; if (this.lastBreath.hits >= TUNE.lastBreathHits) this.endLastBreath(true); }
+      this.shake = 0.08;
+    }
+  }
+
+  push(e, dx, dz, amount) { e.vx = dx * amount * 6; e.vz = dz * amount * 6; }
+
+  damageEnemy(e, dmg, src, idx = 0) {
+    if (e.dead) return;
+    dmg = Math.round(dmg);
+    e.hp -= dmg; this.stats.dmg += dmg;
+    this.ui.float(e, '-' + dmg, src === 'shot' ? 'out gold' : idx === 3 ? 'out big' : 'out');
+    this.ui.spark(e, src === 'shot');
+    if (src !== 'shot' && (idx === 3 || src === 'kick')) slowMo(0.2, 0.06);
+    this.excite = Math.min(1, this.excite + 0.06);
+    if (e.hp <= 0) { this.knockout(e, src); return; }
+    if (!e.guard && e.state !== 'strike') {
+      const clip = src === 'kick' ? 'Mx_HitBody' : idx % 2 ? 'Mx_HitHeadStraight' : 'Mx_HitHeadLeft';
+      const committed = e.ai && (e.ai.s === 'windup' || e.ai.s === 'strike');
+      if (e.ai) this.stagger(e, src);
+      // A committed attacker only flashes, so its telegraphed swing keeps playing.
+      if (committed) e.f.flash = 0.1;
+      else e.f.hit(clip, idx === 3);
+    } else { e.f.flash = 0.08; if (e.ai && e.guard && src !== 'kick') this.stagger(e, src); }
+  }
+
+  stagger(e, src) {
+    // Same rule as the game's rival brain: a hit never cancels a started attack and never freezes the rival.
+    // Hits close together build up; at the poise limit the rival counters at once.
+    const ai = e.ai, crowd = this.info.type === 'crowd' || this.info.prologue;
+    ai.hits = this.t - (ai.lastHitT ?? -9) <= R.poiseWindow ? (ai.hits || 0) + 1 : 1;
+    ai.lastHitT = this.t;
+    if (ai.s === 'dazed') { ai.hits = 0; return; }
+    if (ai.s === 'windup' || ai.s === 'strike') return;
+    if (!crowd && ai.hits >= R.poiseHits) { this.counter(e); return; }
+    if ((ai.s === 'approach' || ai.s === 'retreat') && !crowd && Math.random() < R.guardOnHit) {
+      ai.s = 'guard'; ai.t = rand(R.guardMin, R.guardMax); e.guard = true; e.f.guard(true);
+    }
+  }
+
+  counter(e) {
+    const ai = e.ai;
+    ai.hits = 0;
+    if (e.guard) { e.guard = false; e.f.guard(false); }
+    ai.plan = e.kind === 'boss' || e.adv ? ['jab', 'cross'] : ['cross'];
+    ai.s = 'windup'; ai.t = R.counterWindUp;
+    this.windupAnim(e, ai.plan[0]);
+  }
+
+  knockout(e, src) {
+    e.dead = true; e.hp = 0; e.contact = null; e.guard = false;
+    e.f.ko();
+    if (src !== 'shot') { this.stats.punchKo++; this.o.onTask && this.o.onTask('punch_ko'); }
+    this.excite = 1;
+    sfx.ko();
+    if (this.mods.crowdPleaser) this.mods.crowdPleaser++;
+    if (this.info.type === 'crowd' && !this.info.prologue) {
+      if (src !== 'shot' && this.ammoMax > 0 && Math.random() < 0.25) { const n = 6; this.ammo = Math.min(this.ammoMax, this.ammo + n); this.ui.float(this.player, T('game.float.ammo', n), 'gold'); }
+      setTimeout(() => { e.f.root.visible = false; }, 2600);
+    }
+    if (e === this.rival || (this.info.type !== 'crowd' && !this.info.prologue)) {
+      if (this.info.prologue) return;
+      this.win();
+    } else if (this.info.prologue) {
+      // waves continue
+    }
+  }
+
+  win() {
+    this.state = 'ko'; this.endT = 0;
+    slowMo(0.3, 1.1);
+    this.ui.banner(T('game.banner.knockout'), 'big');
+    this.player.contact = null;
+  }
+
+  // ---------- enemies ----------
+  enemyUpdate(e, dt) {
+    const P = this.player, ai = e.ai;
+    if (e.entering > 0) { e.entering -= dt; }
+    e.lx += e.vx * dt; e.lz += e.vz * dt; e.vx *= Math.pow(0.002, dt); e.vz *= Math.pow(0.002, dt);
+    this.bound(e);
+    if (e.stun > 0) { e.stun -= dt; return; }
+    const dx = P.lx - e.lx, dz = P.lz - e.lz, d = Math.hypot(dx, dz);
+    const crowd = this.info.type === 'crowd' || this.info.prologue;
+    ai.t -= dt; ai.dashCd -= dt;
+    if (e.contact && this.t >= e.contactAt) { this.resolveEnemyHit(e, e.contact); e.contact = null; }
+    const faceP = () => this.faceTo(e, P);
+    const moveTo = (sp) => { if (d > 0.01) { e.lx += (dx / d) * sp * dt; e.lz += (dz / d) * sp * dt; } };
+    const playerDown = this.state !== 'fight' || P.hp <= 0 && !this.lastBreath;
+    switch (ai.s) {
+      case 'approach': {
+        faceP();
+        const range = R.attackRange;
+        if (d > range) {
+          // Close in fast from far away; crowd fighters fan out so they surround the player.
+          const sp = e.speed * (d > 4 ? R.chaseBoost : 1);
+          if (crowd && d > 2.2) {
+            if (ai.side === undefined) ai.side = Math.random() < 0.5 ? -1 : 1;
+            const k = Math.min(0.6, (d - 2.2) * 0.25) * ai.side;
+            const ux = dx / d, uz = dz / d;
+            const mx = ux - uz * k, mz = uz + ux * k, ml = Math.hypot(mx, mz);
+            e.lx += (mx / ml) * sp * dt; e.lz += (mz / ml) * sp * dt;
+          } else { moveTo(sp); }
+        } else if (ai.t <= 0) { this.decide(e, d); }
+        // Mini boss and champion lunge from mid range.
+        if (e.adv && ai.dashCd <= 0 && d > R.dashMin && d < R.dashMax && Math.random() < R.dashChance * dt * 2) {
+          ai.s = 'dash'; ai.t = R.dashTime; ai.dashCd = R.dashCd; e.dashDir = [dx / d, dz / d];
+          e.f.oneShot('Mx_DodgeRight', { from: 0.15, speed: 2, hold: 0.3 });
+        }
+        e.f.setBase('Mx_Idle', d > range ? 1.5 : 1);
+        break;
+      }
+      case 'guard':
+        faceP(); if (d > R.attackRange) moveTo(e.speed * R.guardSpeed);
+        if (ai.t <= 0) { e.guard = false; e.f.guard(false); ai.s = 'approach'; ai.t = rand(0.1, 0.4); }
+        break;
+      case 'windup':
+        faceP(); moveTo(e.speed * R.strikeSpeed * 0.5);
+        if (ai.t <= 0) this.nextHit(e);
+        break;
+      case 'strike':
+        if (ai.t <= 0) this.nextHit(e);
+        break;
+      case 'recover':
+        if (ai.t <= 0) {
+          if (!crowd && Math.random() < 0.3) { ai.s = 'retreat'; ai.t = rand(R.retreatMin, R.retreatMax); }
+          else { ai.s = 'approach'; ai.t = rand(0.3, 0.8) / (e.adv ? 1.4 : 1); }
+        }
+        break;
+      case 'retreat':
+        faceP(); if (d > 0.01) { e.lx -= (dx / d) * e.speed * R.retreatSpeed * dt; e.lz -= (dz / d) * e.speed * R.retreatSpeed * dt; }
+        if (ai.t <= 0) { ai.s = 'approach'; ai.t = rand(0.2, 0.5); }
+        break;
+      case 'dash': {
+        const sp = R.dashSpeed * e.speed;
+        e.lx += e.dashDir[0] * sp * dt; e.lz += e.dashDir[1] * sp * dt;
+        if (ai.t <= 0 || d < R.attackRange) { ai.s = 'windup'; ai.plan = [e.kind === 'boss' ? 'cross' : 'jab']; ai.t = R.windUp * 0.8; this.windupAnim(e, ai.plan[0]); }
+        break;
+      }
+      case 'dazed':
+        e.f.setBase('Mx_Idle', 0.5);
+        if (ai.t <= 0) { e.dazed = 0; ai.s = 'approach'; ai.t = 0.2; }
+        break;
+      case 'hitstun':
+        if (ai.t <= 0) {
+          if (ai.guardNext) { ai.guardNext = false; ai.s = 'guard'; ai.t = rand(R.guardMin, R.guardMax); e.guard = true; e.f.guard(true); }
+          else { ai.s = 'approach'; ai.t = rand(0.15, 0.45); }
+        }
+        break;
+    }
+    if (playerDown && ai.s !== 'retreat') { ai.s = 'approach'; ai.t = 9; }
+    if (e.dazed > 0) e.dazed -= dt;
+  }
+
+  decide(e, d) {
+    const ai = e.ai, crowd = this.info.type === 'crowd' || this.info.prologue;
+    if (!crowd && Math.random() < R.guardChance * 0.6 && this.player.busy > 0) {
+      ai.s = 'guard'; ai.t = rand(R.guardMin, R.guardMax); e.guard = true; e.f.guard(true); return;
+    }
+    if (crowd && !e.adv) { ai.plan = ['jab']; }
+    else {
+      const odds = e.adv ? R.advOdds : R.plainOdds;
+      let r = Math.random() * 100, i = 0;
+      while (i < odds.length && r >= odds[i]) { r -= odds[i]; i++; }
+      ai.plan = [['jab'], ['cross'], ['jab', 'cross'], ['kick'], ['jab', 'cross', 'uppercut']][Math.min(i, 4)].slice();
+    }
+    ai.s = 'windup'; ai.t = R.windUp * (crowd ? 1.5 : 1) / (e.adv ? 1.15 : 1);
+    this.windupAnim(e, ai.plan[0]);
+  }
+
+  windupAnim(e, hit) {
+    // Telegraph: the strike clip starts slowed down and the rival flashes red.
+    const clip = { jab: 'Mx_Jab', cross: 'Mx_Cross', uppercut: 'Mx_Uppercut', kick: 'Mx_Kick' }[hit];
+    e.f.strike(clip, e.ai.t + 0.1, 0.3);
+    e.f.mats.forEach((m) => m.emissive.setHex(0x3a0404)); e.f.flash = 0.25;
+    this.ui.telegraph(e);
+  }
+
+  nextHit(e) {
+    const ai = e.ai;
+    const hit = ai.plan.shift();
+    if (!hit) { ai.s = 'recover'; ai.t = R.recover * (this.info.type === 'crowd' ? 2.2 : 1.4); return; }
+    const clip = { jab: 'Mx_Jab', cross: 'Mx_Cross', uppercut: 'Mx_Uppercut', kick: 'Mx_Kick' }[hit];
+    if (ai.s === 'strike') e.f.strike(clip, 0.12, 0.25);
+    e.contact = { hit }; e.contactAt = this.t + (ai.s === 'strike' ? 0.12 : 0.02);
+    ai.s = 'strike'; ai.t = R.hitGap + (hit === 'kick' ? 0.15 : 0);
+  }
+
+  resolveEnemyHit(e, c) {
+    const P = this.player;
+    if (this.state !== 'fight' || P.hp <= 0 && !this.lastBreath) return;
+    const reach = c.hit === 'kick' ? TUNE.kickReach : 1.9;
+    const dx = P.lx - e.lx, dz = P.lz - e.lz, d = Math.hypot(dx, dz);
+    const yaw = e.yawL || 0;
+    if (d > reach + 0.25 || (d > 0.3 && (dx * Math.sin(yaw) + dz * Math.cos(yaw)) / d < 0.3)) return;
+    if (P.iframes > 0) { this.ui.float(P, T('game.float.dodge'), 'teal'); return; }
+    if (this.mods.shield > 0) { this.mods.shield--; this.ui.float(P, T('hud.shield', this.mods.shield), 'teal'); sfx.block(); return; }
+    let dmg = R.dmg[c.hit] * e.power;
+    if (this.info.prologue && e.kind !== 'boss') dmg *= 0.25;
+    dmg = Math.round(dmg);
+    P.hp -= dmg;
+    this.ui.float(P, '-' + dmg, 'taken'); this.ui.hurt(dmg, e);
+    sfx.hurt();
+    this.shake = 0.32;
+    P.combo = 0;
+    P.contact = null; P.busy = 0.22;
+    P.f.hit(c.hit === 'kick' ? 'Mx_HitBody' : 'Mx_HitHeadStraight', c.hit === 'uppercut', true);
+    this.push(P, dx / (d || 1), dz / (d || 1), c.hit === 'kick' ? 0.9 : 0.4);
+    P.lx += P.vx * 0.05; P.lz += P.vz * 0.05;
+    if (P.hp <= 0) this.playerDown();
+  }
+
+  separate() {
+    const all = [this.player, ...this.enemies.filter((e) => !e.dead)];
+    for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
+      const a = all[i], b = all[j], dx = b.lx - a.lx, dz = b.lz - a.lz, d = Math.hypot(dx, dz), min = 0.95;
+      if (d < min && d > 0.0001) { const p = (min - d) / 2; a.lx -= (dx / d) * p; a.lz -= (dz / d) * p; b.lx += (dx / d) * p; b.lz += (dz / d) * p; }
+    }
+    const P = this.player; P.lx += P.vx * 0.016; P.lz += P.vz * 0.016; P.vx *= 0.85; P.vz *= 0.85; this.bound(P);
+  }
+
+  spawnUpdate(dt) {
+    if (!this.waves) return;
+    const alive = this.enemies.filter((e) => !e.dead).length;
+    this.spawnT -= dt;
+    if (this.pending.length && alive < 4 && this.spawnT <= 0 && !this.spawning) {
+      const kind = this.pending.shift(); this.spawning = true; this.spawnT = 0.9;
+      this.spawnCrowdEnemy(kind).finally(() => { this.spawning = false; });
+    }
+    if (!this.pending.length && !this.spawning && alive === 0 && this.state === 'fight') {
+      if (this.waveIndex + 1 < this.waves.length) {
+        if (this.mods.secondWind) this.player.hp = Math.min(this.player.max, this.player.hp + this.player.max * 0.15);
+        if (this.waveIndex === 0 && !this.picked && !this.info.prologue) { this.picked = true; this.openCards(() => this.queueWave(1)); }
+        else this.queueWave(this.waveIndex + 1);
+      } else if (!this.info.prologue) this.win();
+    }
+  }
+
+  checkCards() {
+    if (this.info.type === 'crowd' || this.info.prologue || this.picked || !this.rival || this.rival.dead) return;
+    if (this.rival.hp <= this.rival.max * 0.5) { this.picked = true; this.openCards(); }
+  }
+
+  openCards(after) {
+    this.state = 'cards';
+    const crowd = this.info.type === 'crowd';
+    const pool = CARDS.filter((c) => (crowd ? true : !c.crowdOnly && c.group !== 'weapon'));
+    const pick = [];
+    while (pick.length < 3 && pool.length) pick.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
+    this.ui.cards(pick, (card) => {
+      this.applyCard(card);
+      this.state = 'fight'; this.input.attack = false;
+      if (after) after();
+    });
+  }
+
+  applyCard(c) {
+    const m = this.mods;
+    switch (c.id) {
+      case 'iron_fist': m.ironFist = true; break;
+      case 'combo_master': m.comboMaster = true; break;
+      case 'dash_strike': m.dashStrike = true; break;
+      case 'stun': m.stun = true; break;
+      case 'shockwave': m.shockwave = true; break;
+      case 'life_steal': m.lifeSteal = true; break;
+      case 'adrenaline': m.adrenaline = true; break;
+      case 'shield': m.shield = 3; break;
+      case 'light_step': m.lightStep = true; break;
+      case 'one_punch': m.onePunch = true; m.noDash = true; break;
+      case 'cage_match': m.cageMatch = true; break;
+      case 'rapid_fire': m.rapidFire = true; break;
+      case 'spare_magazine': this.ammo = Math.min(this.ammoMax * 1.5, this.ammo + Math.ceil(this.ammoMax * 0.5)); break;
+      case 'second_wind': m.secondWind = true; break;
+    }
+    this.cardsPicked = (this.cardsPicked || []).concat(c.id);
+  }
+
+  // ---------- last breath, loss and revive ----------
+  playerDown() {
+    const P = this.player;
+    if (this.info.prologue) { P.hp = 1; return; }
+    if (!this.lastBreathUsed && !this.mods.cageMatch && this.rival !== undefined) {
+      this.lastBreathUsed = true; P.hp = 1;
+      this.lastBreath = { t: TUNE.lastBreathSeconds, hits: 0 };
+      slowMo(0.4, 0.6);
+      this.ui.banner(T('game.banner.last_breath_hits', TUNE.lastBreathHits), 'red');
+      return;
+    }
+    this.lose();
+  }
+
+  lastBreathUpdate(dt) {
+    const lb = this.lastBreath;
+    if (!lb) return;
+    lb.t -= dt;
+    if (lb.t <= 0) this.endLastBreath(false);
+  }
+
+  endLastBreath(ok) {
+    this.lastBreath = null;
+    const P = this.player;
+    if (ok) { P.hp = Math.round(P.max * 0.3); this.ui.banner(T('game.banner.comeback'), 'gold'); sfx.bell(); }
+    else { P.hp = 0; this.lose(); }
+  }
+
+  lose() {
+    const P = this.player;
+    P.hp = 0; this.state = 'lost'; this.endT = 0;
+    P.f.ko(); slowMo(0.35, 1);
+    sfx.ko();
+    for (const e of this.enemies) if (!e.dead) { e.contact = null; e.guard = false; e.f.guard(false); }
+  }
+
+  revive() {
+    const P = this.player;
+    this.revived = true; P.hp = Math.round(P.max * 0.5); P.iframes = 1.5;
+    P.f.oneShot('Mx_GetUp', { from: 3.2, speed: 2.4, hold: 0.9 });
+    for (const e of this.enemies) if (!e.dead) { e.ai.s = 'retreat'; e.ai.t = 1; }
+    this.state = 'fight';
+    this.ui.banner(T('revive.banner'), 'gold');
+  }
+
+  endUpdate(dt) {
+    this.endT += dt;
+    const P = this.player;
+    for (const e of this.enemies) if (!e.dead) e.f.setBase('Mx_Idle', 1);
+    if (this.state === 'ko' && this.endT > 0.9) {
+      this.state = 'won'; this.endT = 0;
+      P.f.face(Math.atan2(wx(-P.lx * 0.1), -1)); P.f.victory();
+      this.excite = 1; sfx.crowd(1);
+    } else if (this.state === 'won' && this.endT > 2.4) {
+      this.state = 'done'; this.finish(true);
+    } else if (this.state === 'lost' && this.endT > 1.6) {
+      this.state = 'revive';
+      if (!this.revived) this.ui.reviveOffer(() => this.revive(), () => { this.state = 'done'; this.finish(false); });
+      else { this.state = 'done'; this.finish(false); }
+    } else if (this.state === 'fall') this.fallUpdate(dt);
+  }
+
+  finish(won) {
+    const secs = Math.round((performance.now() - (this.fightStart || performance.now())) / 1000);
+    const P = this.player;
+    const hpFrac = Math.max(0, P.hp / P.max);
+    const stars = won ? (hpFrac > 0.7 ? 3 : hpFrac > 0.35 ? 2 : 1) : 0;
+    const acc = this.stats.swings ? Math.round((this.stats.hits / Math.max(this.stats.swings, this.stats.hits)) * 100) : 0;
+    this.o.onEnd({ won, stars, secs, hpFrac, dmg: this.stats.dmg, acc, maxCombo: this.stats.maxCombo, punchKo: this.stats.punchKo, cage: !!this.mods.cageMatch, info: this.info, wave: this.waveIndex + 1 });
+  }
+
+  // ---------- prologue ----------
+  prologueUpdate(dt) {
+    const b = this.rival;
+    if (b && !b.dead) {
+      this.bossT = (this.bossT || 0) + dt;
+      if (b.hp <= b.max * 0.35 || this.bossT > 9) this.startFall(b);
+    }
+    if (this.t > 45) this.startFall(b || this.enemies[0]);
+  }
+  startFall(b) {
+    if (this.state !== 'fight') return;
+    this.state = 'fall'; this.endT = 0;
+    const P = this.player;
+    if (b) { this.faceTo(b, P, true); b.f.strike('Mx_Uppercut', 0.18, 0.6); }
+    setTimeout(() => { P.f.ko(); sfx.ko(); this.shake = 0.4; }, 200);
+    slowMo(0.35, 2.4);
+    this.ui.prologueFall();
+  }
+  fallUpdate(dt) {
+    if (this.endT > 2.6 && !this.fallDone) { this.fallDone = true; this.finish(false); }
+  }
+
+  get mods() { if (!this._mods) this._mods = {}; return this._mods; }
+
+  dispose() {
+    for (const e of this.enemies) e.f.dispose();
+    if (this.player) this.player.f.dispose();
+    if (this.crew) for (const c of this.crew) c.dispose();
+    this.enemies = [];
+    view.update = null;
+  }
+}
+
+function dist2(ax, az, bx, bz) { const dx = ax - bx, dz = az - bz; return dx * dx + dz * dz; }
+
+function prologueInfo() {
+  return {
+    n: 40, league: 0, stage: 10, type: 'crowd', prologue: true, diff: 1, rivalTint: 0x8E1418,
+    waves: [{ normal: 6, fast: 3, armored: 0 }, { normal: 5, fast: 0, armored: 3 }, { normal: 0, fast: 0, armored: 0, boss: true }],
+    bossModel: 'Mannequin', bossTint: 0x1B1B22, bossName: T('rival.boss.5'), bossHp: 260, rivalName: T('rival.boss.5'),
+  };
+}
