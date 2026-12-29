@@ -854,6 +854,10 @@
  "settings.row.language": "DİL",
  "settings.row.one_hand": "TEK EL",
  "settings.row.reminder": "SERİ HATIRLATMASI",
+ "settings.row.music": "MÜZİK",
+ "settings.music.detail": "Menüde ve dövüşte çalan müzik.",
+ "credits.sound.title": "Müzik ve sesler",
+ "credits.sound.body": "OpenGameArt.org: T & T Free Cyberpunk Pack 2, 37 hits/punches, Boxing Ring, Swishes Sound Pack, Gunshots (hepsi CC0).",
  "settings.row.sound": "SES",
  "settings.row.stick": "JOYSTICK",
  "settings.row.vibration": "TİTREŞİM",
@@ -1368,5 +1372,11 @@
  "story.pool.last.4": "Her kazandığında bana biraz daha benziyorsun.",
  "story.pool.last.5": "Sandalyelerden biri yine doldu. Bil bakalım kim.",
  "story.pool.last.6": "Yakında yüz yüze konuşuruz. Ama bugün değil.",
- "story.pool.last.7": "Sıradaki zarf: {2}. Güzel şehirdir, arkanı kolla."
+ "story.pool.last.7": "Sıradaki zarf: {2}. Güzel şehirdir, arkanı kolla.",
+ "character.tab.colors": "RENKLER",
+ "character.color.skin": "TEN",
+ "character.color.hair": "SAÇ",
+ "character.color.top": "ÜST",
+ "character.color.bottom": "ALT",
+ "character.color.trim": "ŞERİT"
 }

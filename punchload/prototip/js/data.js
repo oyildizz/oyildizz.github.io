@@ -1,7 +1,7 @@
 // Game data for the Punchload web prototype. Mirrors the Unity V1 rules in a simplified form.
 export let STR = {};
 export async function loadStrings() {
-  try { STR = await (await fetch('./strings.json')).json(); } catch (e) { STR = {}; }
+  try { STR = await (await fetch('./strings.json?v=14')).json(); } catch (e) { STR = {}; }
 }
 export function T(key, ...args) {
   let s = STR[key];
@@ -51,15 +51,17 @@ export const CITY_TINTS = [
   [0xC9862E, 0x8C5A1C, 0xD9A548, 0x6B4416],
   [0x5A5A66, 0x2A2833, 0x3E3E48, 0x7A7A86],
 ];
-export const OUTFITS = [
-  { key: 'orange', color: 0xFF9500 }, { key: 'teal', color: 0x3DA89F },
-  { key: 'white', color: 0xE8E6EE }, { key: 'yellow', color: 0xE8B04B },
-];
 export const MODELS = [
-  { id: 'FighterA', label: 'character.model.ready1' },
-  { id: 'FighterD', label: 'character.model.ready2' },
-  { id: 'Mannequin', label: 'character.model.custom' },
+  { id: 'FighterA', face: '0_0' }, { id: 'FighterD', face: '0_3' }, { id: 'ChampionBerlin', face: '2_0' },
+  { id: 'ChampionRio', face: '1_2' }, { id: 'ChampionIstanbul', face: '1_0' }, { id: 'ChampionMarseille', face: '0_1' },
 ];
+// Colours the player can pick for each part of the body.
+const KIT = [0xB3121C, 0xFF9500, 0xE7C531, 0x0E8A4C, 0x3DA89F, 0x1C6FB5, 0xE8E6EE, 0x1B1B20];
+export const LOOK_COLORS = {
+  skin: [0xF0C4A4, 0xE2AE88, 0xCF9A72, 0xB57A50, 0x8F5B3A, 0x64402B],
+  hair: [0x15110F, 0x3A2116, 0x7A4A22, 0xD9B26A, 0x9C3A1C, 0x8A8783, 0x3D6FB8, 0xC43A6B],
+  top: KIT, bottom: KIT, trim: KIT,
+};
 
 // The difficulty wave. Levels do not get harder one by one: every ten levels has its own rise and fall
 // (e easy, n normal, h hard, v very hard), and the base only steps up from one ten to the next.

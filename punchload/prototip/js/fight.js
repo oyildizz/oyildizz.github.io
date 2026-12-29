@@ -1,7 +1,7 @@
 // The fight: duel, crowd waves and the prologue final. Logic coordinates: lx = screen right, lz = into the screen.
 // World coordinates mirror x (the camera looks down +z, so screen right is -x).
-import { THREE, Ring, makeFighter, preloadBody, loadPicture, slowMo, view } from './engine.js';
-import { TUNE, CARDS, T, levelInfo, GLOVES, WEAPONS, OUTFITS, passLook, RIVAL_BODY, crowdLooks, lookPicture } from './data.js';
+import { THREE, Ring, FaceOff, makeFighter, preloadBody, loadPicture, slowMo, view } from './engine.js';
+import { TUNE, CARDS, T, levelInfo, GLOVES, WEAPONS, passLook, RIVAL_BODY, crowdLooks, lookPicture } from './data.js';
 import { sfx } from './sfx.js';
 
 const R = TUNE.rival;
@@ -9,6 +9,8 @@ const rand = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const wx = (lx) => -lx;
 
+const FACE_TIME = 2.3; // seconds of the face-off picture
+let faceOff = null;
 let ring = null;
 export function getRing() { if (!ring) ring = new Ring(); return ring; }
 
@@ -40,9 +42,8 @@ export class Fight {
     const weapon = pro ? WEAPONS.find((w) => w.id === 'machine_gun') : WEAPONS.find((w) => w.id === s.weapon) || WEAPONS[0];
     this.glove = glove; this.weapon = weapon;
     const model = pro ? 'FighterA' : s.model || 'FighterA';
-    const outfit = model === 'Mannequin' ? (OUTFITS.find((o) => o.key === s.outfit) || OUTFITS[0]).color : null;
     const look = pro ? null : passLook(s);
-    const p = await makeFighter(model, { tint: outfit, glove: look ? look.glove : glove.color, robe: look && look.robe, trim: look && look.trim, band: look && look.band, robeOn: false });
+    const p = await makeFighter(model, { paint: pro ? null : s.paint, glove: look ? look.glove : null, gearTint: !!look, gear: glove.icon, gun: weapon.icon, gunOn: false, robe: look && look.robe, trim: look && look.trim, band: look && look.band, robeOn: false });
     const st = pro ? { stamina: 4, speed: 4, power: 4, agility: 4, accuracy: 4 } : s.stats;
     this.player = this.makeActor(p, {
       side: 'player', hp: TUNE.playerHp + st.stamina * 6 + ((pro ? 40 : s.level) - 1) * 2,
@@ -53,6 +54,7 @@ export class Fight {
     // Ring duels are fists only; guns come out in the cage (crowd) and the prologue.
     this.ammo = this.info.prologue ? 60 : this.info.type === 'crowd' && gunTakenOf(this.o) ? weapon.ammo : 0;
     this.ammoMax = this.ammo;
+    if (this.ammo > 0) p.holdGun(weapon.icon); // carried from the bell until it is empty
     this.r.scene.add(p.root);
     // Ringside crew.
     try {
@@ -75,6 +77,13 @@ export class Fight {
       await this.spawnRival();
     }
     r.setScreens(I.prologue ? T('game.prologue.sign') : T('league.' + I.league), I.type === 'crowd' ? T('brief.rule.crowd.title').replace('Kural: ', '') : I.rivalName);
+    let foes = this.rival ? [this.rival.f] : [];
+    if (I.type === 'crowd') {
+      const c = crowdLooks(I.city || 0);
+      foes = await Promise.all([c.normal[0], c.fast[0], c.armored[0]].map((id) => makeFighter(RIVAL_BODY[id], { picture: lookPicture(id), glove: 0x1C1B22 })));
+      foes.forEach((f, i) => { f.setBase('Mx_Idle', 1); f.update(i * 0.8); });
+    }
+    if (this.gone) { foes.forEach((f) => f.dispose()); return; }
     r.activate((dt, rdt) => this.update(dt, rdt));
     this.placeCamera(true);
     this.state = 'intro'; this.t = 0;
@@ -82,7 +91,9 @@ export class Fight {
     // Ring entrance from the Arena Pass: ring duels only, never the prologue or a crowd level.
     const ent = s.set && s.set.worn ? s.set.worn.entrance : -1;
     this.entrance = !I.prologue && I.type !== 'crowd' && ent >= 0;
+    this.face = !I.prologue;
     if (this.entrance) { this.player.f.setRobe(true); if (this.ui.entrance) this.ui.entrance(this, ent); sfx.crowd(0.6); }
+    if (this.face) { faceOff = faceOff || new FaceOff(); faceOff.enter(this.player.f, foes); }
     sfx.crowd(0.5);
   }
 
@@ -150,6 +161,15 @@ export class Fight {
     this.t += dt;
     const P = this.player;
     if (this.state === 'intro') {
+      if (this.face) {
+        faceOff.update(rdt);
+        if (this.t < FACE_TIME) return;
+        faceOff.leave(); this.face = false;
+        this.player.f.face(0, true); if (this.rival) this.rival.f.face(Math.PI, true);
+        view.scene = this.r.scene; view.camera = this.r.camera; this.r.ground();
+        this.ui.onRing(); sfx.swing();
+        this.t = 1.5; // the ring introduction only keeps its last second
+      }
       this.introCam(rdt);
       this.animate(dt);
       if (this.t > 2.6) this.go();
@@ -169,7 +189,7 @@ export class Fight {
     }
     this.animate(dt);
     this.fxUpdate(rdt);
-    if (this.gunShown > 0) { this.gunShown -= dt; if (this.gunShown <= 0) { this.player.f.hideGun(); } }
+    if (this.gunDrop > 0 && this.ammo < 1) { this.gunDrop -= dt; if (this.gunDrop <= 0) this.player.f.hideGun(); }
     this.placeCamera(false, rdt);
     this.excite = Math.max(0.15, this.excite - dt * 0.15);
     this.r.crowdBounce(this.t, this.excite);
@@ -200,33 +220,41 @@ export class Fight {
     const pos = new THREE.Vector3(cx, 1.7 + k * 2.5, cz);
     if (k > 0.75) { const m = (k - 0.75) / 0.25; this.camGoal(this.tmp); pos.lerp(this.tmp, m * m); }
     this.r.camera.position.copy(pos);
-    this.r.camera.lookAt(wx(tgt.lx * (1 - k * 0.5)), 1.2, tgt.lz * (1 - k * 0.3));
+    this.camPos.copy(pos);
+    this.camLook.set(wx(tgt.lx), 1.25, tgt.lz);
+    if (k > 0.75) this.camLook.lerp(this.focus, (k - 0.75) / 0.25);
+    this.r.camera.lookAt(this.camLook);
     for (const e of this.enemies) e.f.face(Math.atan2(wx(this.player.lx - e.lx), this.player.lz - e.lz));
   }
 
+  // Close behind the player, wide enough to hold the nearest rival; a crowd gets a little more room.
   camGoal(out) {
-    const P = this.player;
-    let fx = P.lx, fz = P.lz;
-    const t = this.nearestEnemy(P, 99);
-    if (t) { fx += (t.lx - P.lx) * 0.35; fz += (t.lz - P.lz) * 0.35; }
-    return out.set(wx(fx), 7, fz - 9.5);
+    const P = this.player, t = this.nearestEnemy(P, 99), crowd = this.enemies.length > 1 || this.pending.length > 0;
+    let dx = 0, dz = 0;
+    if (t) { dx = t.lx - P.lx; dz = t.lz - P.lz; }
+    const d = Math.min(8, Math.hypot(dx, dz)), k = 0.45 * Math.min(1, 7 / Math.max(7, Math.hypot(dx, dz)));
+    this.focus = this.focus || new THREE.Vector3();
+    this.focus.set(wx(P.lx + dx * k), 1.05, P.lz + dz * k);
+    const back = (crowd ? 4.7 : 3.5) + d * 0.42, up = (crowd ? 3.0 : 2.05) + d * 0.24;
+    this.focus.x -= 0.3; // a little over the shoulder, so the player does not cover the rival
+    return out.set(this.focus.x - 1.25, up, this.focus.z - back);
   }
 
   placeCamera(instant, dt = 0.016) {
     const P = this.player;
     if (!P) return;
-    const goal = this.camGoal(this.tmp);
+    const goal = this.camGoal(this.tmp), look = this.lookTmp || (this.lookTmp = new THREE.Vector3());
+    look.copy(this.focus);
     if (this.state === 'won' || this.state === 'fall') {
       // Close shot on the winner (or the falling player).
       const yaw = P.f.yaw;
       goal.set(wx(P.lx) + Math.sin(yaw) * 3.4, 1.8, P.lz + Math.cos(yaw) * 3.4);
+      look.set(wx(P.lx), 1.2, P.lz);
     }
-    const k = instant ? 1 : 1 - Math.exp(-6 * dt);
-    this.camPos.lerp(goal, k);
-    const lookGoal = this.state === 'won' || this.state === 'fall' ? new THREE.Vector3(wx(P.lx), 1.2, P.lz) : new THREE.Vector3(goal.x, 0.9, goal.z + 9.5 + 2.2);
-    if (instant) this.camLook.copy(lookGoal); else this.camLook.lerp(lookGoal, k);
+    const k = instant ? 1 : 1 - Math.exp(-5 * dt);
+    this.camPos.lerp(goal, k); this.camLook.lerp(look, k);
     this.r.camera.position.copy(this.camPos);
-    if (this.shake > 0) { this.shake -= dt; const s = this.shake * 0.5; this.r.camera.position.x += rand(-s, s); this.r.camera.position.y += rand(-s, s); }
+    if (this.shake > 0) { this.shake -= dt; const s = this.shake * 0.3; this.r.camera.position.x += rand(-s, s); this.r.camera.position.y += rand(-s, s); }
     this.r.camera.lookAt(this.camLook);
   }
 
@@ -334,19 +362,18 @@ export class Fight {
     this.ammo--; P.shotCd = this.weapon.rate * (this.mods.rapidFire ? 0.7 : 1);
     P.busy = 0.16;
     // Aim pose: arm out and held while the trigger is pulled, gun in the hand.
-    P.f.holdGun(this.weapon.id);
-    this.gunShown = 0.7;
-    P.f.strike('Mx_Jab', 0.06, Math.max(0.3, this.weapon.rate + 0.12));
+    P.f.holdGun(this.weapon.icon);
+    P.f.strike('Mx_Cross', 0.06, Math.max(0.3, this.weapon.rate + 0.12));
     P.f.update(0);
     const from = new THREE.Vector3(); P.f.muzzleWorld(from);
     const to = new THREE.Vector3(wx(target.lx) + rand(-0.12, 0.12), rand(1.1, 1.45), target.lz + rand(-0.12, 0.12));
     this.tracer(from, to);
-    sfx.shot();
+    sfx.shot(this.weapon.icon);
     let dmg = this.weapon.dmg * (1 + (this.info.prologue ? 4 : this.save.stats.accuracy) * 0.04) * (this.info.prologue ? 3 : 1);
     if (target.kind === 'armored') dmg *= 0.5;
     if (this.mods.lastRounds && this.ammo < 3) dmg *= 2;
     this.damageEnemy(target, dmg, 'shot');
-    if (this.ammo === 0) this.ui.float(P, T('hud.ammo.empty'), 'red');
+    if (this.ammo === 0) { this.ui.float(P, T('hud.ammo.empty'), 'red'); this.gunDrop = 0.45; }
   }
 
   // Bullet: a bright slug that flies from the muzzle, a fading trail, a muzzle flash and sparks on impact.
@@ -778,7 +805,7 @@ export class Fight {
     if (this.state === 'ko' && this.endT > 0.9) {
       this.state = 'won'; this.endT = 0;
       P.f.face(Math.atan2(wx(-P.lx * 0.1), -1)); P.f.victory();
-      this.excite = 1; sfx.crowd(1);
+      this.excite = 1; sfx.crowd(1); sfx.cheer();
     } else if (this.state === 'won' && this.endT > 2.4) {
       this.state = 'done'; this.finish(true);
     } else if (this.state === 'lost' && this.endT > 1.6) {
@@ -822,6 +849,8 @@ export class Fight {
   get mods() { if (!this._mods) this._mods = {}; return this._mods; }
 
   dispose() {
+    this.gone = true;
+    if (this.face && faceOff && faceOff.all) { faceOff.leave(); this.face = false; }
     for (const e of this.enemies) e.f.dispose();
     if (this.player) this.player.f.dispose();
     if (this.crew) for (const c of this.crew) c.dispose();

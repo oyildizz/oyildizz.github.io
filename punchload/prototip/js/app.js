@@ -1,11 +1,11 @@
 // Punchload web prototype: screens, save and flow. All visible text comes from strings.json.
 import {
-  T, loadStrings, levelInfo, LEAGUE_COUNT, LEVELS_PER_LEAGUE, OUTFITS, MODELS, GLOVES, WEAPONS, SKILLS, STORE,
-  TUNE, PASS_TIERS, PASS_POINTS_PER_TIER, passReward, passLook, outfitColors, seasonSet, isCosmetic, OUTFIT_TIERS, SEASON_MAIN, HIT_TINTS, ALBUM_KEYS, MOODS, MOOD_GOLD, MOOD_GEMS, SURPRISE_GEMS, GYM_STATS, DAILY, CARDS, crowdLooks,
+  T, loadStrings, levelInfo, LEAGUE_COUNT, LEVELS_PER_LEAGUE, MODELS, LOOK_COLORS, GLOVES, WEAPONS, SKILLS, STORE,
+  TUNE, PASS_TIERS, PASS_POINTS_PER_TIER, passReward, passLook, outfitColors, seasonSet, isCosmetic, OUTFIT_TIERS, SEASON_MAIN, HIT_TINTS, ALBUM_KEYS, MOODS, MOOD_GOLD, MOOD_GEMS, SURPRISE_GEMS, GYM_STATS, DAILY, CARDS, crowdLooks, RIVAL_BODY, lookPicture,
 } from './data.js';
-import { THREE, startLoop, loadCore, manager, Showcase, view, renderer, preloadBody, loadRingAssets } from './engine.js';
+import { THREE, startLoop, loadCore, manager, Showcase, partsOf, view, renderer, preloadBody, loadRingAssets } from './engine.js';
 import { Fight, getRing } from './fight.js';
-import { sfx, unlockAudio, setSound } from './sfx.js';
+import { sfx, unlockAudio, setSound, setMusic, playMusic, fetchSounds, soundState } from './sfx.js';
 import * as story from './story.js';
 import { GymRoom } from './gymroom.js';
 import { Drill, DRILL, drillFor, multiplier, GEAR_MAX, GEAR_STEP, GEAR_COST } from './drill.js';
@@ -52,7 +52,7 @@ const store = {
 const today = () => new Date().toISOString().slice(0, 10);
 function fresh() {
   return {
-    v: 2, prologueDone: false, charDone: false, model: 'FighterA', outfit: 'orange', nick: '',
+    v: 2, prologueDone: false, charDone: false, model: 'FighterA', paint: null, nick: '',
     level: 1, maxLevel: 1, story: 0, stars: {}, attempts: {},
     gold: 300, gems: 50, energy: 5, energyMax: 5, energyAt: Date.now(), gunCharges: 3,
     xp: 0, plevel: 1,
@@ -69,6 +69,7 @@ let save = (() => { try { const s = JSON.parse(store.get()); if (s && s.v === 2)
 // Saves from before the story: earlier scenes count as seen (they can be replayed in the file), the latest one plays.
 function upgrade(s, old) {
   if (old.story == null) s.story = Math.max(0, story.reached(s.maxLevel) - 1);
+  if (s.model === 'Mannequin') { s.model = 'FighterA'; s.paint = { top: { orange: 0xFF9500, teal: 0x3DA89F, white: 0xE8E6EE, yellow: 0xE7C531 }[s.outfit] || 0xFF9500 }; }
   if (s.maxLevel === 60 && s.stars[60]) { s.maxLevel = 61; if (s.level === 60) s.level = 61; } // the road used to end at 60
   return s;
 }
@@ -121,7 +122,6 @@ const GUN_PRICE = 150;
 const ic = (name, cls = '') => `<i class="ic ${cls}" style="--ic:url(./img/icons/${name}.png)"></i>`;
 const fmt = (n) => Math.round(n).toLocaleString('tr-TR');
 const hex = (c) => '#' + c.toString(16).padStart(6, '0');
-const outfitColor = () => (OUTFITS.find((o) => o.key === save.outfit) || OUTFITS[0]).color;
 const starsHtml = (n, max = 3, size = 14) => `<span class="stars">${[0, 1, 2].slice(0, max).map((i) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24"><path d="M12 2l3 7 7 .6-5.3 4.7 1.6 7.2L12 17.8 5.7 21.5l1.6-7.2L2 9.6 9 9z" fill="${i < n ? '#E8B04B' : '#2A2A31'}"/></svg>`).join('')}</span>`;
 let safeEl = null;
 function mount(html, cls = '') {
@@ -146,6 +146,8 @@ function modal(html, onMount) {
 function backdrop(kind = 'lobby') {
   if (kind === 'none') { bg.innerHTML = ''; return; }
   if (kind === 'plain') { bg.innerHTML = '<div class="bd-glow" style="background:radial-gradient(ellipse 60% 70% at 50% 40%,rgba(255,255,255,.05),rgba(0,0,0,0) 70%)"></div>'; return; }
+  if (kind === 'look') { bg.innerHTML = '<div class="bd-look"></div>'; return; }
+  if (kind === 'arena') { bg.innerHTML = '<div class="bd-arena"></div>'; return; }
   if (kind.startsWith('city')) { bg.innerHTML = `<div class="bd-city" style="background-image:url(${art('c' + kind.slice(4))})"></div><div class="bd-shade"></div>`; return; }
   bg.innerHTML = `<div class="bd-glow"></div><div class="bd-floor"></div>
     <div class="bd-beam" style="left:${S.W * 0.18}px"></div><div class="bd-beam2" style="left:${S.W * 0.35}px"></div>
@@ -157,13 +159,24 @@ function no3d() { view.scene = null; view.camera = null; view.update = null; ren
 // ---------- 3D showcase ----------
 const show = new Showcase();
 let showKey = '';
+// The people of a level, standing in the showcase.
+async function showFoes(L) {
+  const key = 'foe|' + L.n;
+  if (key !== showKey) {
+    showKey = key;
+    const c = crowdLooks(L.city), who = L.type === 'crowd' ? [c.normal[0], c.fast[L.n % 3], c.armored[0]] : [L.rivalLook];
+    await show.setGroup(who.map((id) => ({ name: id ? RIVAL_BODY[id] : L.rivalModel, opts: { picture: id && lookPicture(id), glove: 0x1C1B22 } })));
+  }
+  if (current !== 'brief') return;
+  show.framing(L.type === 'crowd' ? 'crowd' : 'brief'); show.activate();
+}
 async function showFighter(frame = 'lobby', tryVariant = -1) {
   const look = passLook(save, tryVariant);
-  const key = save.model + '|' + save.outfit + '|' + save.glove + '|' + JSON.stringify(look);
+  const key = save.model + '|' + JSON.stringify(save.paint) + '|' + save.glove + '|' + JSON.stringify(look);
   if (key !== showKey) {
     showKey = key;
     const glove = GLOVES.find((g) => g.id === save.glove) || GLOVES[0];
-    await show.setFighter(save.model, { tint: save.model === 'Mannequin' ? outfitColor() : null, glove: look ? look.glove : glove.color,
+    await show.setFighter(save.model, { paint: save.paint, glove: look ? look.glove : null, gearTint: !!look, gear: glove.icon,
       robe: look && look.robe, trim: look && look.trim, band: look && look.band, robeOn: true });
   } else if (show.fighter) { show.fighter.release(0.2); show.fighter.setBase('Mx_Idle'); }
   show.framing(frame);
@@ -213,34 +226,35 @@ const screens = {};
 function go(name, params = {}) {
   if (fight && name !== 'fight') { fight.dispose(); fight = null; sfx.crowdOff(); }
   current = name;
+  playMusic(name === 'boot' || name === 'prologue' ? null : name === 'fight' ? 'fight' : 'menu');
   (screens[name] || screens.lobby)(params);
 }
-window.__go = go;
+window.__go = go; window.__sound = soundState;
 
 // ---------- boot ----------
 screens.boot = async () => {
-  backdrop('city0'); no3d();
-  mount(`<img class="boot-face l" src="./img/story/champ-0.webp" alt=""><img class="boot-face r" src="./img/rivals/face/Dewi.webp" alt=""><div class="boot-shade"></div>
-    <div class="abs col" style="left:0;right:0;top:0;bottom:0;align-items:center;justify-content:center;gap:14px">
+  bg.innerHTML = '<div class="bd-boot"></div><div class="bd-boot-s"></div>'; no3d();
+  mount(`<div class="abs col boot">
     <div class="logo">PUNCH<b>LOAD</b></div>
-    <div class="lbl muted" id="tag">&nbsp;</div>
-    <div style="width:320px;margin-top:22px"><div class="bar" style="height:4px"><i id="pb" style="width:0%"></i></div>
-    <div class="row" style="margin-top:8px"><span class="small" id="step">&nbsp;</span><span class="small ml-auto tab" id="pct"></span></div></div>
-    <div id="go" style="height:56px;margin-top:16px"></div></div>`);
+    <div class="lbl boot-tag" id="tag">&nbsp;</div>
+    <div id="go" class="boot-go"></div></div>
+    <div class="abs boot-bar"><div class="row"><span class="small" id="step">&nbsp;</span><span class="small ml-auto tab" id="pct"></span></div><div class="bar"><i id="pb" style="width:0%"></i></div></div>`);
   const pb = $('#pb'), step = $('#step'), pct = $('#pct');
   let shown = 0;
   manager.onProgress = (url, a, b) => { shown = Math.max(shown, a / Math.max(b, 1)); pb.style.width = Math.round(shown * 100) + '%'; pct.textContent = T('boot.percent', Math.round(shown * 100)); };
-  await loadStrings();
+  await Promise.all([loadStrings(), fetch('./img/map/routes.json?v=1').then((r) => r.json()).then((r) => { ROUTES = r; })]);
   $('#tag').textContent = T('boot.tagline');
   step.textContent = T('boot.step.save');
   step.textContent = T('boot.step.world');
+  fetchSounds();
   await loadCore();
   await Promise.all([preloadBody(save.model), preloadBody('FighterA'), loadRingAssets(), preloadBody('Referee'), preloadBody('Coach')]);
   await getRing().build();
   pb.style.width = '100%'; pct.textContent = T('boot.percent', 100); step.textContent = T('boot.step.ready');
-  $('#go').innerHTML = `<button class="btn big center" id="start" style="width:320px"><span class="num">${T('proto.tap_start')}</span></button>`;
+  $('#go').innerHTML = `<button class="btn big" id="start"><span class="num">${T('proto.tap_start')}</span><span class="num">\u203a</span></button>`;
+  $('.boot-bar').classList.add('done');
   on('#start', 'click', () => {
-    unlockAudio(); setSound(save.settings.sound);
+    unlockAudio(); setSound(save.settings.sound); setMusic(save.settings.music !== false);
     if (!save.prologueDone) go('prologue');
     else if (!save.charDone) go('character', { first: true });
     else go('lobby');
@@ -277,45 +291,57 @@ function nickCheck(s) {
   return '';
 }
 screens.character = async ({ first } = {}) => {
-  backdrop('lobby');
-  const draft = { model: save.model, outfit: save.outfit, nick: save.nick || NICKS[Math.floor(Math.random() * NICKS.length)] };
-  const render = () => {
-    mount(`
-      <div class="abs" style="left:24px;top:18px"><div class="h1" style="font-size:44px">${T('character.title')}</div></div>
-      <div class="abs col gap12" style="right:24px;top:20px;width:330px">
-        <div><div class="lbl muted">${T('character.part.model')}</div>
-          <div class="row gap6" style="margin-top:6px">${MODELS.map((m) => `<button class="opt grow ${draft.model === m.id ? 'on' : ''}" data-model="${m.id}"><span class="lbl">${T(m.label)}</span></button>`).join('')}</div></div>
-        <div style="${draft.model === 'Mannequin' ? '' : 'opacity:.35;pointer-events:none'}"><div class="lbl muted">${T('character.part.outfit')}</div>
-          <div class="row gap10" style="margin-top:6px">${OUTFITS.map((o) => `<button class="swatch ${draft.outfit === o.key ? 'on' : ''}" data-outfit="${o.key}" title="${T('character.outfit.' + o.key)}" style="background:${hex(o.color)}"></button>`).join('')}
-          <span class="small" style="margin-left:4px">${T('character.outfit.' + draft.outfit)}</span></div></div>
-        <div><div class="lbl muted">${T('character.nickname.label')}</div>
-          <div class="row gap6" style="margin-top:6px"><input class="name body b6" id="nick" maxlength="14" value="${esc(draft.nick)}" placeholder="${T('character.nickname.placeholder')}" autocomplete="off" autocorrect="off" spellcheck="false">
-          <button class="btn ghost sm" id="suggest" style="height:44px"><span class="num">${T('character.button.suggest')}</span></button></div>
-          <div class="small" id="nmsg" style="margin-top:6px;min-height:16px">${T('character.nickname.ok')}</div></div>
-        <button class="btn big" id="ok"><span class="num">${T(first ? 'character.button.continue' : 'character.button.save')}</span><span class="num">\u203a</span></button>
-        ${first ? '' : `<button class="btn ghost sm center" id="cancel"><span class="num">${T('character.button.cancel')}</span></button>`}
-      </div>`);
-    const nick = $('#nick'), msg = $('#nmsg');
-    nick.addEventListener('input', () => { draft.nick = nick.value; const e = nickCheck(nick.value); msg.textContent = e || T('character.nickname.ok'); msg.className = 'small ' + (e ? 'red' : ''); });
-    nick.addEventListener('keydown', (e) => { if (e.key === 'Enter') nick.blur(); });
-    on('[data-model]', 'click', async (e, el) => { draft.model = el.dataset.model; render(); await preview(); });
-    on('[data-outfit]', 'click', async (e, el) => { draft.outfit = el.dataset.outfit; render(); await preview(); });
-    on('#suggest', 'click', () => { draft.nick = NICKS[Math.floor(Math.random() * NICKS.length)]; nick.value = draft.nick; nick.dispatchEvent(new Event('input')); });
-    on('#cancel', 'click', () => go('profile'));
-    on('#ok', 'click', () => {
-      const e = nickCheck(draft.nick);
-      if (e) { msg.textContent = e; msg.className = 'small red'; return; }
-      save.model = draft.model; save.outfit = draft.outfit; save.nick = draft.nick.trim(); save.charDone = true; persist();
-      go('lobby');
-    });
+  backdrop('look');
+  const any = (a) => a[Math.floor(Math.random() * a.length)];
+  const draft = { model: save.model, paint: { ...(save.paint || {}) }, nick: save.nick || any(NICKS) };
+  let tab = 'model';
+  const PARTS = ['skin', 'hair', 'top', 'bottom', 'trim'];
+  const has = (p) => partsOf(draft.model).includes(p);
+  mount(`${first ? `<div class="abs h2 lk-title">${T('character.title')}</div>` : header(T('character.title'))}
+    <div class="abs lk-turn" id="turn"></div>
+    <div class="abs lk-name"><div class="lbl muted">${T('character.nickname.label')}</div>
+      <div class="row gap6" style="margin-top:6px"><input class="name" id="nick" maxlength="14" value="${esc(draft.nick)}" placeholder="${T('character.nickname.placeholder')}" autocomplete="off" autocorrect="off" spellcheck="false">
+      <button class="btn ghost sm" id="suggest"><span class="num">${T('character.button.suggest')}</span></button></div>
+      <div class="small" id="nmsg">${T('character.nickname.ok')}</div></div>
+    <div class="abs lk-panel"><div class="lk-tabs"><button data-tab="model"><span class="lbl">${T('character.part.model')}</span></button><button data-tab="colors"><span class="lbl">${T('character.tab.colors')}</span></button></div>
+      <div id="lk"></div>
+      <div class="row gap8 lk-foot"><button class="btn ghost" id="random"><span class="num">${T('character.button.random')}</span></button><button class="btn grow" id="ok"><span class="num">${T(first ? 'character.button.continue' : 'character.button.save')}</span><span class="num">\u203a</span></button></div></div>`);
+  const paint = () => (Object.keys(draft.paint).length ? draft.paint : null);
+  const body = () => {
+    ui.querySelectorAll('[data-tab]').forEach((el) => el.classList.toggle('on', el.dataset.tab === tab));
+    $('#lk').innerHTML = tab === 'model'
+      ? `<div class="lk-grid">${MODELS.map((m) => `<button class="lk-face ${draft.model === m.id ? 'on' : ''}" data-model="${m.id}"><img src="./img/rivals/face/${m.face}.webp" alt=""></button>`).join('')}</div>`
+      : `<div class="lk-rows">${PARTS.filter(has).map((p) => `<div class="lk-row"><span class="lbl">${T('character.color.' + p)}</span>${[null, ...LOOK_COLORS[p]].map((c) => `<button class="lk-sw ${(draft.paint[p] == null ? null : draft.paint[p]) === c ? 'on' : ''} ${c == null ? 'own' : ''}" data-p="${p}" data-c="${c == null ? '' : c}" ${c == null ? '' : `style="background:${hex(c)}"`}></button>`).join('')}</div>`).join('')}</div>`;
+    on('[data-model]', 'click', (e, el) => { draft.model = el.dataset.model; body(); preview(); }, $('#lk'));
+    on('[data-p]', 'click', (e, el) => { if (el.dataset.c === '') delete draft.paint[el.dataset.p]; else draft.paint[el.dataset.p] = +el.dataset.c; body(); preview(); }, $('#lk'));
   };
+  const nick = $('#nick'), msg = $('#nmsg');
+  nick.addEventListener('input', () => { draft.nick = nick.value; const e = nickCheck(nick.value); msg.textContent = e || T('character.nickname.ok'); msg.className = 'small ' + (e ? 'red' : ''); });
+  nick.addEventListener('keydown', (e) => { if (e.key === 'Enter') nick.blur(); });
+  on('[data-tab]', 'click', (e, el) => { tab = el.dataset.tab; body(); });
+  on('#suggest', 'click', () => { nick.value = any(NICKS.filter((n) => n !== draft.nick)); nick.dispatchEvent(new Event('input')); });
+  on('#random', 'click', () => { draft.paint = {}; for (const p of PARTS) if (has(p)) draft.paint[p] = any(LOOK_COLORS[p]); tab = 'colors'; body(); preview(); });
+  on('#back', 'click', () => go('profile'));
+  on('#ok', 'click', () => {
+    const e = nickCheck(draft.nick);
+    if (e) { msg.textContent = e; msg.className = 'small red'; return; }
+    save.model = draft.model; save.paint = paint(); save.nick = draft.nick.trim(); save.charDone = true; persist();
+    go('lobby');
+  });
+  // A finger turns the fighter around.
+  let from = null, yaw = Math.PI;
+  const turn = $('#turn');
+  turn.addEventListener('pointerdown', (e) => { from = [e.clientX, yaw]; nick.blur(); try { turn.setPointerCapture(e.pointerId); } catch (x) {} });
+  turn.addEventListener('pointermove', (e) => { if (!from || !show.fighter) return; yaw = from[1] + (e.clientX - from[0]) * 0.012; show.fighter.face(yaw, true); });
+  for (const n of ['pointerup', 'pointercancel']) turn.addEventListener(n, () => { from = null; });
   const preview = async () => {
     const glove = GLOVES.find((g) => g.id === save.glove) || GLOVES[0];
-    await show.setFighter(draft.model, { tint: draft.model === 'Mannequin' ? (OUTFITS.find((o) => o.key === draft.outfit) || OUTFITS[0]).color : null, glove: glove.color });
     showKey = '';
-    show.framing('lobby'); show.activate();
+    await show.setFighter(draft.model, { paint: paint(), gear: glove.icon });
+    if (current !== 'character') return;
+    show.fighter.face(yaw, true); show.framing('look'); show.activate();
   };
-  render(); await preview();
+  body(); await preview();
 };
 
 // ---------- lobby ----------
@@ -333,7 +359,7 @@ screens.lobby = async () => {
       <div class="row gap8"><span class="lbl red" style="white-space:nowrap">${T('league.' + L.league)}</span>
         <button class="ml-auto chip pressable" id="map">${ic('target')}<span class="lbl" style="font-size:12px;letter-spacing:.8px;white-space:nowrap">${T('road.title')}</span></button></div>
       <div class="row gap12" style="margin-top:8px"><div class="h1">${T('lobby.fight.title', save.level)}</div>${moodTag(L)}${nightOf(L) ? `<span class="nightdot" title="${T('level.night.' + L.surprise)}">${ic({ gold: 'coin', card: 'album', gem: 'gem' }[L.surprise])}</span>` : ''}</div>
-      <div class="row gap10" style="margin-top:12px"><span class="body muted">${T('lobby.rival')}</span><span class="body b6">${rivalLine}</span>${tag}<span class="ml-auto">${starsHtml(best)}</span></div>
+      <div class="row gap8 lb-rival"><span class="body muted">${T('lobby.rival')}</span><span class="body b6 nm">${rivalLine}</span>${tag}<span class="ml-auto">${starsHtml(best)}</span></div>
       <div style="margin-top:16px"><button class="btn big" id="fight" style="width:320px"><span class="num">${T('lobby.fight.button')}</span><span class="lbl row gap4" style="color:#fff;letter-spacing:.5px">${ic('bolt')}1</span></button></div>
       <div class="row gap10" style="margin-top:10px">
         <div class="card acc grow pressable" id="daily" style="height:68px;padding:8px 12px"><div class="row"><span class="lbl muted">${T('hud.tasks.title').split(' ')[0]}</span>${dailyReady() ? '<span class="pill ml-auto">!</span>' : ''}</div>
@@ -452,6 +478,7 @@ screens.file = ({ chapter } = {}) => {
 };
 
 // ---------- road ----------
+let ROUTES = [];
 screens.road = ({ league } = {}) => {
   no3d();
   const curLeague = Math.floor((save.maxLevel - 1) / LEVELS_PER_LEAGUE); // past the island the tens go on, one tab per chapter of the story
@@ -460,25 +487,28 @@ screens.road = ({ league } = {}) => {
   let sel = save.level;
   if (Math.floor((sel - 1) / LEVELS_PER_LEAGUE) !== lg) sel = Math.min(save.maxLevel, lg * 10 + 1);
   const render = () => {
-    backdrop('city' + story.cityOf(lg));
+    bg.innerHTML = `<div class="bd-map" style="background-image:url(./img/map/${story.cityOf(lg)}.jpg)"></div><div class="bd-map-s"></div>`;
     const W = S.W - S.sl - S.sr;
-    const pts = [];
-    for (let i = 0; i < 10; i++) pts.push([62 + i * ((W - 136) / 9), 206 + (i % 2 ? -34 : 34) + (i === 9 ? 18 : 0)]);
+    // The road follows the streets of the city's picture, which fills the screen.
+    const px = (p) => [p[0] * S.W - S.sl, p[1] * S.H];
+    const route = ROUTES[story.cityOf(lg)].map((p) => [...px(p), p[2]]), pts = route.filter((p) => p[2]);
     const walked = Math.max(0, Math.min(10, save.maxLevel - lg * 10)); // stops the red line reaches
-    const L = levelInfo(sel);
+    const L = levelInfo(sel), line = (a) => a.map((p) => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ');
+    const gone = []; let seen = 0;
+    for (const p of route) { if (p[2]) seen++; if (seen > walked) break; gone.push(p); if (p[2] && seen === walked) break; }
     const cleared = Object.keys(save.stars).filter((k) => Math.floor((k - 1) / 10) === lg).length;
     mount(`${header(T('road.title'), wallet())}
       <div class="abs tabs scrollx" style="left:24px;right:24px;top:60px">${Array.from({ length: Math.max(LEAGUE_COUNT, curLeague + 1) }, (_, i) => {
         const locked = i > curLeague;
         return `<button class="${i === lg ? 'on' : ''} ${locked ? 'lock' : ''}" data-lg="${i}"><span class="lbl" style="font-size:12px">${tabName(i)}</span><span class="small" style="margin-left:6px">${locked ? ic('lock') : T('road.city.progress', Object.keys(save.stars).filter((k) => Math.floor((k - 1) / 10) === i).length, 10)}</span></button>`;
       }).join('')}</div>
-      <div class="abs lbl muted" style="left:24px;top:104px">${T('league.' + Math.min(lg, LEAGUE_COUNT - 1) + '.upper')} \u00b7 ${lg < LEAGUE_COUNT ? T('road.place.' + lg) : T('road.tab.' + story.cityOf(lg))} \u00b7 ${T('road.city.progress', cleared, 10)}</div>
-      <svg class="abs" style="left:0;top:0;pointer-events:none" width="${W}" height="${S.H}"><polyline points="${pts.map((p) => p.join(',')).join(' ')}" fill="none" stroke="#4A4A55" stroke-width="3" stroke-dasharray="6 7"/><polyline points="${pts.slice(0, walked).map((p) => p.join(',')).join(' ')}" fill="none" stroke="#E1252B" stroke-width="4"/></svg>
+      <svg class="abs road-l" width="${W}" height="${S.H}"><polyline points="${line(route)}" class="under"/><polyline points="${line(route)}" class="way"/><polyline points="${line(gone)}" class="gone"/></svg>
       ${pts.map((p, i) => {
-        const n = lg * 10 + i + 1, inf = levelInfo(n), st = save.stars[n] || 0, open = n <= save.maxLevel;
-        const cls = ['stop', open ? '' : 'shut', st ? 'done' : '', n === save.maxLevel ? 'cur' : '', n === sel ? 'sel' : '', inf.type === 'champion' ? 'boss' : '', inf.mood === 'h' ? 'hard' : inf.mood === 'v' ? 'vhard' : ''].join(' ');
-        const note = n === save.maxLevel ? T('road.note.here') : inf.type === 'champion' ? T('road.note.final') : inf.type === 'mini_boss' ? T('road.note.mini_boss') : '';
-        return `<button class="${cls}" data-n="${n}" style="left:${p[0]}px;top:${p[1]}px">${inf.type === 'crowd' ? `<span class="who crowd">${crowdFaces(inf)}</span>` : `<span class="who"><img src="${inf.face}" alt=""></span>`}<span class="no">${inf.type === 'champion' ? ic('flame') : ''}${open ? n : ic('lock')}</span>${st ? `<span class="st">${starsHtml(st, 3, 10)}</span>` : ''}${nightOf(inf) ? `<span class="gift">${ic({ gold: 'coin', card: 'album', gem: 'gem' }[inf.surprise])}</span>` : ''}${note ? `<span class="nt">${note}</span>` : ''}</button>`;
+        const n = lg * 10 + i + 1, inf = levelInfo(n), st = save.stars[n] || 0, open = n <= save.maxLevel, boss = inf.type === 'champion';
+        const cls = ['pin', open ? '' : 'shut', st ? 'done' : '', n === save.maxLevel ? 'cur' : '', n === sel ? 'sel' : '', boss ? 'boss' : '', inf.mood === 'h' ? 'hard' : inf.mood === 'v' ? 'vhard' : ''].join(' ');
+        const note = n === save.maxLevel ? T('road.note.here') : boss ? T('road.note.final') : '';
+        return `<button class="${cls}" data-n="${n}" style="left:${p[0]}px;top:${p[1]}px;z-index:${n === sel ? 40 : 10 + Math.round(p[1] / 20)}"><i class="spot"></i>
+          <span class="who">${inf.type === 'crowd' ? crowdFaces(inf) : `<img src="${inf.face}" alt="">`}</span><span class="no">${boss ? ic('flame') : ''}${open ? n : ic('lock')}</span>${st ? `<span class="st">${starsHtml(st, 3, 9)}</span>` : ''}${nightOf(inf) ? `<span class="gift">${ic({ gold: 'coin', card: 'album', gem: 'gem' }[inf.surprise])}</span>` : ''}${note ? `<span class="nt">${note}</span>` : ''}</button>`;
       }).join('')}
       <div class="abs row gap14" style="left:24px;right:24px;bottom:16px">
         ${L.type === 'crowd' ? '' : `<img class="roadface" src="${L.face}" alt="">`}<div class="grow"><div class="body b6 row gap10">${moodTag(L)}<span>${T('brief.title', sel)} \u00b7 ${L.type === 'crowd' ? T('lobby.waves', L.waves.length) : esc(L.rivalName)}</span></div>
@@ -502,7 +532,7 @@ const moodTag = (L) => (L.mood === 'h' || L.mood === 'v' ? `<span class="diff ${
 // ---------- brief ----------
 screens.brief = ({ level }) => {
   if (storyReady()) { playStory(() => go('brief', { level })); return; }
-  no3d(); backdrop('plain');
+  no3d(); backdrop('arena');
   const L = levelInfo(level);
   const rule = L.type;
   const coach = L.type === 'crowd' && L.league >= 1 ? 'armored' : L.type;
@@ -520,39 +550,37 @@ screens.brief = ({ level }) => {
   const boosterNote = gunOn ? T('brief.booster.on') : save.gunCharges > 0 ? T('brief.booster.off')
     : save.gold >= GUN_PRICE ? T('brief.booster.buy', GUN_PRICE) : T('brief.booster.poor', GUN_PRICE);
   const hpEst = Math.round(L.hp * L.diff);
-  const right = L.type === 'crowd'
-    ? `<div class="lbl muted">${T('brief.waves')}</div><div class="col gap6" style="margin-top:8px">${L.waves.map((w, i) => {
-        const parts = [w.fast ? T('brief.wave.fast', w.fast) : '', w.armored ? T('brief.wave.armored', w.armored) : ''].filter(Boolean);
-        return `<div class="row gap10"><span class="lbl red" style="width:74px">${T('brief.wave.caption', i + 1)}</span><span class="body">${w.normal + w.fast + w.armored} \u00b7 ${parts.length ? parts.join(', ') : T('brief.wave.normal')}</span></div>`;
-      }).join('')}</div>`
-    : `<div class="foe"><div class="grow"><div class="lbl muted">${T('brief.opponent')}</div><div class="h2" style="margin-top:6px">${esc(L.rivalName)}</div>
-       <div class="row gap10" style="margin-top:8px"><span class="lbl muted">${T('brief.duel.health')}</span><span class="num">${hpEst}</span></div><div class="small">${T('brief.duel.kick')}</div></div>
-       <img src="${L.face}" alt=""></div>`;
+  const crumb = T('brief.subtitle', T('league.' + L.league), L.stage, LEVELS_PER_LEAGUE);
+  const kind = L.type === 'champion' ? T('game.rival.champion') : L.type === 'mini_boss' ? T('game.rival.mini_boss') : crowd ? T('brief.waves') : T('brief.opponent');
+  const title = crowd ? T('brief.rule.crowd.title').replace(/^[^:]*: /, '') : L.rivalName;
+  const waves = crowd ? `<div class="br-waves">${L.waves.map((w, i) => {
+    const parts = [w.fast ? T('brief.wave.fast', w.fast) : '', w.armored ? T('brief.wave.armored', w.armored) : ''].filter(Boolean);
+    return `<div><span class="lbl">${T('brief.wave.caption', i + 1)}</span><span class="num">${w.normal + w.fast + w.armored}</span><span class="small">${parts.length ? parts.join(', ') : T('brief.wave.normal')}</span></div>`;
+  }).join('')}</div>` : '';
+  const slot = (g, label, name, off) => `<button class="br-slot ${off ? 'off' : 'pressable'}" ${off ? '' : 'data-go="gear"'}><img src="./img/gear/${g.icon}.png" alt=""><span><span class="small">${label}</span>${off ? '' : `<span class="lbl">${name}</span>`}</span></button>`;
   mount(`${header(T('brief.title', level), wallet())}
-    <div class="abs lbl red" style="left:76px;top:52px">${T('brief.subtitle', T('league.' + L.league), L.stage, LEVELS_PER_LEAGUE)}</div>
-    <div class="abs col gap10" style="left:24px;top:84px;width:${Math.min(400, S.W * 0.46)}px">
-      <div class="card acc" style="padding:12px 14px"><div class="body b6">${T('brief.rule.' + rule + '.title')}</div><div class="small" style="margin-top:6px;color:var(--text);opacity:.85">${T('brief.rule.' + rule + '.body')}</div></div>
-      <div class="card" style="padding:12px 14px"><div class="row gap8"><span class="pill">${T('brief.coach.mark')}</span><span class="small">${L.type === 'crowd' ? T('brief.card.wave', 1) : T('brief.card.duel')}</span></div>
-        <div class="body" style="margin-top:8px">\u201c${T('brief.coach.' + coach)}\u201d</div></div>
+    <div class="abs br-left">
+      <div class="lbl red">${kind}</div>
+      <div class="h1 br-name ${crowd || title.length > 15 ? 'long' : ''}">${esc(title)}</div>
+      <div class="lbl muted" style="font-size:12px">${crumb}</div>
+      <div class="br-stats">
+        <div><span class="small">${T('brief.difficulty.label')}</span><span class="diff ${diff}">${T('brief.difficulty.' + diff)}</span></div>
+        ${crowd ? '' : `<div><span class="small">${T('brief.duel.health')}</span><span class="num">${hpEst}</span></div>`}
+        <div><span class="small">${T('brief.power.label')}</span><span class="num ${ready ? 'teal' : 'gold'}">${pw}<small> ${T('brief.power.recommended', L.power)}</small></span></div>
+      </div>
+      <div class="br-rule"><div class="body">${T('brief.rule.' + rule + '.body')}</div>
+        <div class="small"><b>${T('brief.coach.mark')}</b> \u201c${T('brief.coach.' + coach)}\u201d</div></div>
+    </div>
+    <div class="abs col br-right">
+      ${nightOf(L) ? `<div class="night row gap10">${ic({ gold: 'coin', card: 'album', gem: 'gem' }[L.surprise], 'l')}<span><span class="body b6">${T('level.night.' + L.surprise)}</span>${crowd ? '' : `<span class="small">${T('level.night.' + L.surprise + '.body', SURPRISE_GEMS)}</span>`}</span></div>`
+        : MOOD_GOLD[L.mood] > 1 ? `<div class="small gold">${T('level.hard.reward', String(MOOD_GOLD[L.mood]).replace('.', ','))}</div>` : ''}
+      ${waves}
       ${crowd ? `<button class="boost pressable ${gunOn ? 'on' : ''}" id="boost"><span class="disc">${ic('gun')}<span class="cnt">${save.gunCharges}</span></span>
         <span class="col"><span class="body b6">${T('brief.booster.title')}</span><span class="small">${boosterNote}</span></span><span class="tick">${gunOn ? '\u2713' : ''}</span></button>` : ''}
-    </div>
-    <!-- The Play button is pinned to the bottom; the details above it scroll if the screen is short. -->
-    <div class="abs col gap10 scroll" style="right:24px;top:84px;bottom:82px;width:330px">
-      <div class="row gap8"><span class="lbl muted">${T('brief.difficulty.label')}</span><span class="diff ${diff} ml-auto">${T('brief.difficulty.' + diff)}</span></div>
-      ${nightOf(L) ? `<div class="night row gap10">${ic({ gold: 'coin', card: 'album', gem: 'gem' }[L.surprise], 'l')}<span><span class="body b6">${T('level.night.' + L.surprise)}</span><span class="small">${T('level.night.' + L.surprise + '.body', SURPRISE_GEMS)}</span></span></div>`
-        : MOOD_GOLD[L.mood] > 1 ? `<div class="small gold" style="margin-top:-4px">${T('level.hard.reward', String(MOOD_GOLD[L.mood]).replace('.', ','))}</div>` : ''}
-      <div class="card" style="padding:12px 14px">${right}</div>
-      <div class="row gap8"><span class="lbl muted">${T('brief.power.label')}</span><span class="num ${ready ? 'teal' : 'gold'}">${pw}</span><span class="small">${T('brief.power.recommended', L.power)}</span>
-        <span class="small ml-auto ${ready ? 'teal' : 'gold'}">${ready ? T('brief.power.ready') : ''}</span></div>
-      ${ready ? '' : `<div class="small gold" style="margin-top:-6px">${T('brief.power.low')}</div>`}
-      <div class="row gap8">
-        <button class="tile grow row gap8 pressable" data-go="gear"><img src="./img/gear/${glove.icon}.png" style="height:28px"><div><div class="small">${T('brief.slot.glove', gearLv(glove.id))}</div><div class="lbl">${T('loadout.glove.' + glove.id + '.name')}</div></div></button>
-        <button class="tile grow row gap8 pressable" data-go="gear" style="${crowd ? '' : 'display:none'}"><img src="./img/gear/${weapon.icon}.png" style="height:24px"><div><div class="small">${T('brief.slot.gun', gearLv(weapon.id))}</div><div class="lbl">${T('loadout.weapon.' + weapon.id + '.name')}</div></div></button>
-        <div class="tile grow row gap8" style="${crowd ? 'display:none' : ''};opacity:.6">${ic('gun')}<div class="small">${T('brief.slot.gun.ring')}</div></div>
-      </div>
-    </div>
-    <button class="abs btn big" id="go" style="right:24px;bottom:14px;width:330px"><span class="num">${T('brief.fight')}</span><span class="lbl row gap4" style="color:#fff">${ic('bolt')}1</span></button>`);
+      <div class="row gap8">${slot(glove, T('brief.slot.glove', gearLv(glove.id)), T('loadout.glove.' + glove.id + '.name'))}${crowd ? slot(weapon, T('brief.slot.gun', gearLv(weapon.id)), T('loadout.weapon.' + weapon.id + '.name')) : slot(weapon, T('brief.slot.gun.ring'), '', true)}</div>
+      <button class="btn big" id="go"><span class="num">${T('brief.fight')}</span><span class="lbl row gap4" style="color:#fff">${ic('bolt')}1</span></button>
+    </div>`);
+  showFoes(L);
   on('#back', 'click', () => go('lobby'));
   on('[data-go]', 'click', (e, el) => go(el.dataset.go));
   on('#boost', 'click', () => {
@@ -592,7 +620,7 @@ screens.fight = async ({ level, prologue, gunTaken }) => {
       if (r.won) winLevel(level, r); else loseLevel(level, r);
     },
   });
-  hud.attach(fight);
+  window.__fight = fight; hud.attach(fight);
   try { await fight.start(); } catch (e) { console.error(e); toast(String(e && e.message || e)); }
 };
 
@@ -708,13 +736,32 @@ class Hud {
   // --- called by Fight ---
   onIntro(f) {
     const I = f.info;
-    const rn = I.prologue ? T('fight.cinematic.title') : I.type === 'crowd' ? T('brief.rule.crowd.title').replace(/^[^:]*: /, '') : I.rivalName;
-    const el = document.createElement('div'); el.className = 'abs row'; el.style.cssText = 'inset:0;align-items:center;justify-content:center;gap:28px;pointer-events:none;animation:ban 2.6s ease forwards';
-    el.innerHTML = `<div style="text-align:right"><div class="lbl orange">${I.prologue ? '' : T('game.rival.kicker').replace(T('game.rival.kicker'), '')}</div><div class="h1">${esc(I.prologue ? '' : save.nick)}</div></div><div class="vs">${I.prologue ? '' : 'VS'}</div>${I.face && I.type !== 'crowd' ? `<img class="vsface" src="${I.face}" alt="">` : ''}<div><div class="lbl red">${I.prologue ? T('game.prologue.level') : I.type === 'champion' ? T('game.rival.champion') : I.type === 'mini_boss' ? T('game.rival.mini_boss') : T('game.rival.kicker')}</div><div class="h1">${esc(rn)}</div></div>`;
-    const hudEl = document.getElementById('hud'); hudEl.classList.add('intro');
-    this.fx.appendChild(el); setTimeout(() => { el.remove(); hudEl.classList.remove('intro'); }, 2700);
+    const hudEl = document.getElementById('hud');
+    if (I.prologue) {
+      const el = document.createElement('div'); el.className = 'abs col'; el.style.cssText = 'inset:0;align-items:center;justify-content:center;pointer-events:none;animation:ban 2.6s ease forwards';
+      el.innerHTML = `<div class="lbl red">${T('game.prologue.level')}</div><div class="h1">${esc(T('fight.cinematic.title'))}</div>`;
+      this.fx.appendChild(el); setTimeout(() => el.remove(), 2700);
+    } else {
+      const crowd = I.type === 'crowd', rn = crowd ? T('brief.rule.crowd.title').replace(/^[^:]*: /, '') : I.rivalName;
+      const kick = I.type === 'champion' ? T('game.rival.champion') : I.type === 'mini_boss' ? T('game.rival.mini_boss') : crowd ? T('lobby.waves', I.waves.length) : T('game.rival.kicker');
+      bg.innerHTML = '<div class="bd-arena vs-bg"></div><div class="vs-l"></div><div class="vs-r"></div>';
+      hudEl.style.visibility = 'hidden';
+      const el = this.vs = document.createElement('div'); el.className = 'vs-ui';
+      const size = (s) => (s.length > 14 ? 'long' : '');
+      el.innerHTML = `<div class="vs-top"><span class="lbl">${T('brief.title', I.n)}</span><span class="lbl muted">${T('brief.subtitle', T('league.' + I.league), I.stage, LEVELS_PER_LEAGUE)}</span></div><div class="vs-mid">VS</div>
+        <div class="vs-n l"><span class="lbl orange">${T('proto.you')}</span><span class="h1 ${size(save.nick)}">${esc(save.nick)}</span></div>
+        <div class="vs-n r"><span class="lbl red">${kick}</span><span class="h1 ${size(rn)}">${esc(rn)}</span></div>`;
+      this.fx.appendChild(el);
+    }
     this.els.pname.textContent = I.prologue ? '' : save.nick;
     if (I.face && I.type !== 'crowd') { const i = document.getElementById('rface'); i.src = I.face; i.style.display = ''; }
+  }
+  // The face-off is over, the ring is in view.
+  onRing() {
+    if (this.vs) { this.vs.remove(); this.vs = null; }
+    backdrop('none');
+    const hudEl = document.getElementById('hud'); if (hudEl) hudEl.style.visibility = '';
+    const f = document.createElement('div'); f.className = 'flash'; this.fx.appendChild(f); setTimeout(() => f.remove(), 520);
   }
   banner(text, cls = '') {
     const el = document.createElement('div'); el.className = 'banner';
@@ -924,7 +971,7 @@ screens.loss = ({ level, r, gold, lost }) => {
   const sub = L.type === 'crowd' ? T('loss.subtitle.waves', level, r.wave, save.attempts[level] || 1) : T('loss.subtitle.duel', level, L.rivalName, save.attempts[level] || 1);
   const foe = L.type === 'crowd' ? `./img/rivals/face/${crowdLooks(L.city).normal[0]}.webp` : L.face;
   mount(`<img class="lossface" src="${foe}" alt=""><div class="lossfade"></div>
-    <div class="abs" style="left:24px;top:30px;width:${Math.min(330, S.W * 0.4)}px">
+    <div class="abs" style="left:24px;top:30px;width:${Math.min(330, (S.W - S.sl - S.sr) * 0.42)}px">
       <div class="h1">${T('loss.title')}</div>
       <div class="small" style="margin-top:8px">${esc(sub)}</div>
       ${lost >= 2 ? `<div class="small gold" style="margin-top:6px">${T('loss.streak.ended', lost)}</div>` : ''}
@@ -1287,7 +1334,7 @@ let gymRoom = null;
 async function enterRoom(gym) {
   if (!gymRoom) gymRoom = new GymRoom();
   const glove = GLOVES.find((g) => g.id === save.glove) || GLOVES[0];
-  await gymRoom.open(gym, save.model, { tint: save.model === 'Mannequin' ? outfitColor() : null, glove: (passLook(save) || { glove: glove.color }).glove });
+  await gymRoom.open(gym, save.model, { paint: save.paint, gear: glove.icon, ...(passLook(save) ? { glove: passLook(save).glove, gearTint: true } : {}) });
   return gymRoom;
 }
 // The coach's plan: every day one stat, the weakest when the day starts, trains COACH_BONUS faster in every gym.
@@ -1475,19 +1522,20 @@ screens.settings = () => {
       ${row('settings.row.sound', save.settings.sound, T('settings.sound.detail'), 'snd')}
       ${row('settings.row.stick', save.settings.stick === 'left', T(save.settings.stick === 'left' ? 'settings.stick.left' : 'settings.stick.right'), 'stk', ['settings.toggle.left', 'settings.toggle.right'])}
       ${row('settings.row.vibration', save.settings.vibration, T('settings.vibration.detail'), 'vib')}
-      <div class="statrow" style="height:72px"><div class="grow"><div class="lbl">${T('settings.row.language')}</div><div class="small">${T('proto.lang')}</div></div></div>
+      ${row('settings.row.music', save.settings.music !== false, T('settings.music.detail'), 'mus')}
       <div class="wide row gap10"><button class="btn ghost sm grow center" id="cred"><span class="num">${T('settings.button.credits')}</span></button><button class="btn ghost sm grow center" id="char"><span class="num">${T('game.menu.character')}</span></button><button class="btn ghost sm grow center" id="reset"><span class="num red">${T('proto.reset')}</span></button></div>
       <div class="small wide">${T('proto.keyboard')}</div>
       <div class="small wide">${T('settings.hint')} \u00b7 ${T('proto.version')}</div>
     </div>`);
   on('#back', 'click', () => go('lobby'));
   on('#snd', 'click', () => { save.settings.sound = !save.settings.sound; setSound(save.settings.sound); persist(); go('settings'); });
+  on('#mus', 'click', () => { save.settings.music = save.settings.music === false; setMusic(save.settings.music); persist(); go('settings'); });
   on('#stk', 'click', () => { save.settings.stick = save.settings.stick === 'left' ? 'right' : 'left'; persist(); go('settings'); });
   on('#vib', 'click', () => { save.settings.vibration = !save.settings.vibration; persist(); go('settings'); });
   on('#char', 'click', () => go('character'));
   on('#cred', 'click', () => modal(`<div class="row"><div class="h2">${T('credits.title')}</div><button class="iconbtn ml-auto" id="x">${ic('close')}</button></div>
     <div class="col gap8 scroll" style="margin-top:10px;max-height:240px;width:520px">${['meshy', 'quaternius', 'cmu', 'fonts'].map((k) => `<div><div class="lbl red">${T('credits.' + k + '.title')}</div><div class="small" style="color:var(--text)">${T('credits.' + k + '.body')}</div></div>`).join('')}
-    <div><div class="lbl red">three.js</div><div class="small" style="color:var(--text)">three.js, MIT License</div></div></div>`, (m, c) => on('#x', 'click', c, m)));
+    <div><div class="lbl red">${T('credits.sound.title')}</div><div class="small" style="color:var(--text)">${T('credits.sound.body')}</div></div><div><div class="lbl red">three.js</div><div class="small" style="color:var(--text)">three.js, MIT License</div></div></div>`, (m, c) => on('#x', 'click', c, m)));
   on('#reset', 'click', () => modal(`<div class="h2">${T('proto.reset')}</div><div class="body muted" style="margin-top:8px;max-width:420px">${T('proto.reset.confirm')}</div>
     <div class="row gap10" style="margin-top:16px"><button class="btn grow" id="y"><span class="num">${T('proto.reset.yes')}</span></button><button class="btn ghost" id="n"><span class="num">${T('character.button.cancel')}</span></button></div>`,
   (m, c) => { on('#y', 'click', () => { store.clear(); save = fresh(); persist(); c(); showKey = ''; go('prologue'); }, m); on('#n', 'click', c, m); }));

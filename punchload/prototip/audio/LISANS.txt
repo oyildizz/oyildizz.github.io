@@ -1,0 +1,8 @@
+All sounds are CC0 (public domain), from opengameart.org:
+music-menu, music-fight: T & T Free Cyberpunk Pack 2 (night_club_chill, ai_fight) - /content/t-t-free-cyberpunk-pack-2
+punch*, heavy, hurt, kick, ko, block: 37 hits/punches - /content/37-hitspunches
+swing*, whoosh: Swishes Sound Pack - /content/swishes-sound-pack
+pistol, shotgun, sniper: Gunshots - /content/gunshots
+bell, crowd: Boxing Ring - /content/boxing-ring-0
+cheer: Applause in a large hall or church - /content/applause-in-a-large-hall-or-church
+ooh: OoOoOoOoOoOoOo - /content/oooooooooooooo
