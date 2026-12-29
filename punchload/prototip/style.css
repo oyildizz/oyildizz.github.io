@@ -124,9 +124,6 @@ input.name{-webkit-user-select:text;user-select:text;touch-action:auto}
 .acard .sil{position:absolute;left:50%;top:14px;width:60px;height:80px;margin-left:-30px;background:var(--line);border-radius:30px 30px 6px 6px}
 .pcard{width:200px;height:250px;flex:none;display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--line);border-top:3px solid var(--action);border-radius:2px;padding:14px;gap:8px;animation:fadein .25s ease-out both}
 .pcard.risky{border-top-color:var(--reward)}
-.gearrow{display:flex;align-items:center;gap:14px;background:var(--surface);border:1px solid var(--line);border-radius:2px;padding:10px 14px}
-.gearrow.eq{border-color:var(--energy)}
-.gearrow img{width:120px;height:56px;object-fit:contain}
 .statrow{display:flex;align-items:center;gap:12px;height:46px;padding:0 12px;background:var(--surface);border:1px solid var(--line);border-radius:2px}
 .statrow.on{border-color:var(--action)}
 .toggle{width:96px;height:34px;display:flex;align-items:center;justify-content:center;border:1px solid var(--line);border-radius:2px;color:var(--muted)}
@@ -268,3 +265,42 @@ input.name{-webkit-user-select:text;user-select:text;touch-action:auto}
 @keyframes entr{0%{opacity:0;transform:scale(.9)}15%{opacity:1}75%{opacity:1}100%{opacity:0;transform:scale(1.05)}}
 @keyframes rain{to{background-position:0 0,0 40px}}
 .iconbtn.sm{width:28px;height:28px}.iconbtn[disabled]{opacity:.35}
+
+/* Gear: the picked item on a stage, stats beside it, a shelf of four below. --rar is the rarity colour. */
+.gearscreen{--rar:#D1D1D1}
+.geartabs{position:absolute;z-index:2;left:216px;top:15px;display:flex;gap:4px}
+.geartabs button{height:38px;padding:0 13px;display:flex;align-items:center;background:var(--surface);color:var(--muted)}
+.geartabs .lbl{font-size:12px;letter-spacing:1.2px}
+.geartabs button.on{background:var(--action);color:#fff}
+.gearstage{position:absolute;left:20px;right:314px;top:58px;bottom:112px}
+.gearstage:before{content:'';position:absolute;inset:-20px -30px 0;background:radial-gradient(ellipse 48% 58% at 50% 46%,color-mix(in srgb,var(--rar) 34%,transparent),transparent)}
+.gearstage.skill{--rar:#E1252B}.gearpanel.skill{--rar:#E1252B}
+.gearstage>img{position:absolute;left:50%;top:44%;height:186px;transform:translate(-50%,-50%);filter:drop-shadow(0 14px 12px rgba(0,0,0,.7))}
+.gearstage>img.wide{height:auto;width:min(420px,96%);max-height:176px;object-fit:contain}
+.gearstage>img.dark{filter:brightness(.32)}
+.gearstage>img.bump{animation:bump .45s ease-out}
+@keyframes bump{0%{transform:translate(-50%,-50%) scale(1)}35%{transform:translate(-50%,-50%) scale(1.1);filter:brightness(1.7)}100%{transform:translate(-50%,-50%) scale(1)}}
+.gtags{position:absolute;left:0;top:4px;display:flex;gap:6px}
+.tagchip{font:600 11px/21px Inter;letter-spacing:1.1px;text-transform:uppercase;padding:0 8px;color:#fff}
+.tagchip.rar{background:var(--rar);color:#0A0A0C}.tagchip.eq{background:var(--action)}
+.gname{position:absolute;left:0;bottom:4px;right:150px;text-shadow:0 2px 8px #000}
+.gname .h1{font-size:44px;white-space:nowrap}.gname .small{margin-top:3px;color:#c4c4cc}
+.equip{position:absolute;right:8px;bottom:4px;width:128px;height:44px;border-color:#fff}
+.gearpanel{position:absolute;right:20px;top:58px;bottom:112px;width:280px;padding:12px 14px;display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--line);border-left:3px solid var(--rar)}
+.gearpanel>.row .num{font-size:20px}
+.gearpanel .btn{height:46px;width:100%;margin-top:auto;gap:12px;flex:none}
+.gearpanel .btn.poor{background:var(--action-dark);color:#d9b0b2}.gearpanel .btn.poor .num{color:#d9b0b2}
+.bar.lv{height:6px}.bar.lv>i{background:var(--rar)}
+.gstats{display:flex;flex-direction:column;gap:7px;margin-top:9px}
+.gstat .small{color:#c4c4cc}.gstat .num{font-size:19px}.gstat em{color:var(--muted);font-style:normal}.gstat .num b{color:var(--reward);font-weight:700}
+.gstat .bar{height:5px;margin-top:3px;position:relative}.gstat .bar>i{background:var(--text)}.gstat .bar>b{position:absolute;top:0;bottom:0;background:var(--reward)}
+.gearshelf{position:absolute;left:20px;right:20px;bottom:10px;height:94px;display:flex;gap:8px}
+.shelfcard{position:relative;flex:1 1 0;min-width:0;overflow:hidden;background:linear-gradient(180deg,color-mix(in srgb,var(--rar) 20%,#101014),#101014 80%);border:1px solid color-mix(in srgb,var(--rar) 40%,#101014);border-bottom:3px solid var(--rar)}
+.shelfcard.on{border-color:#fff;box-shadow:0 0 0 1px #fff inset}
+.shelfcard img{position:absolute;left:10px;right:10px;top:8px;width:calc(100% - 20px);height:58px;object-fit:contain}
+.shelfcard .tagchip{position:absolute;left:0;top:0;font-size:10px;line-height:18px;padding:0 7px}
+.shelfcard .num{position:absolute;left:8px;bottom:5px;font-size:17px;white-space:nowrap}
+.shelfcard .small{position:absolute;right:8px;bottom:4px}
+.shelfcard .plock{position:absolute;right:6px;top:6px;display:flex}
+.shelfcard.locked img{filter:brightness(.4)}.shelfcard.locked .num{color:var(--muted)}
+.shelfcard:active{filter:brightness(1.25)}
