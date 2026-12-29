@@ -170,7 +170,6 @@ export const STORE = [
 
 export const PASS_TIERS = 30;
 export const PASS_POINTS_PER_TIER = 100;
-export const PASS_PAGE = 5;
 // Season fighter set (mirrors Unity SeasonSet and SeasonLooks): 12 season colours, 3 outfit colours each,
 // 4 victory moves, 6 hit colours and 4 ring entrances, each picked by the season number.
 export const SEASON_MAIN = [0xE1252B, 0x9FD8FF, 0x1A1A22, 0xD9A441, 0x5BD15B, 0x1E6FD9, 0xFF7A3D, 0x7B3FE4, 0xC9CBD6, 0x1FA37A, 0xFF3FA4, 0xB8653A];
@@ -178,11 +177,12 @@ export const SEASON_RIM = [0xE8B04B, 0xFFFFFF, 0xE1252B, 0xFFF0C0, 0xD8FF7A, 0x7
 export const HIT_TINTS = ['#FF6A1E', '#7FD6FF', '#8BFF4A', '#B06BFF', '#E8B04B', '#FF3FA4'];
 export const OUTFIT_TIERS = [1, 10, 30];
 const wrap = (v, n) => ((v % n) + n) % n;
-export const seasonSet = (season) => ({ look: wrap(season, 12), move: wrap(season, 4), hit: wrap(season + 1, 6), entrance: wrap(season + 2, 4) });
+// save.pass.season is the number on screen (1 = first season); the pools count from 0, as in Unity.
+export const seasonSet = (season) => ({ look: wrap(season - 1, 12), move: wrap(season - 1, 4), hit: wrap(season, 6), entrance: wrap(season + 1, 4) });
 const luma = (c) => (0.2126 * ((c >> 16) & 255) + 0.7152 * ((c >> 8) & 255) + 0.0722 * (c & 255)) / 255;
 // Main and trim colour of one outfit variant: 0 the season colour, 1 night, 2 gold.
 export function outfitColors(season, variant) {
-  const look = wrap(season, 12), main = SEASON_MAIN[look], rim = SEASON_RIM[look];
+  const { look } = seasonSet(season), main = SEASON_MAIN[look], rim = SEASON_RIM[look];
   if (variant === 1) return { main: 0x101014, trim: luma(main) < 0.2 ? rim : main };
   if (variant === 2) return { main: 0xE8B04B, trim: luma(main) > 0.55 ? 0x101014 : main, glove: 0xE8B04B };
   return { main, trim: rim };
