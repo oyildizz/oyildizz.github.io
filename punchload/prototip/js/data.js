@@ -45,6 +45,23 @@ export const MODELS = [
   { id: 'Mannequin', label: 'character.model.custom' },
 ];
 
+// The difficulty wave. Levels do not get harder one by one: every ten levels has its own rise and fall
+// (e easy, n normal, h hard, v very hard), and the base only steps up from one ten to the next.
+const WAVES = ['eennhenehv', 'enhennevnh', 'nenhnenehv', 'evnenehnnv', 'nhenvenehh', 'enenhevnev'];
+export const MOODS = { e: 'easy', n: 'normal', h: 'hard', v: 'very_hard' };
+const MOOD_DIFF = { e: 0.84, n: 1, h: 1.16, v: 1.28 };
+const MOOD_POWER = { e: 0.9, n: 1, h: 1.1, v: 1.18 };
+export const MOOD_GOLD = { e: 0.8, n: 1, h: 1.5, v: 2 };
+export const MOOD_GEMS = { e: 0, n: 0, h: 3, v: 6 };
+// Two surprise nights in every ten levels: triple gold, two album cards or a handful of gems, on the first win.
+const SURPRISES = [{ 4: 'gold', 8: 'card' }, { 3: 'gem', 6: 'gold' }, { 2: 'card', 8: 'gold' }, { 4: 'gem', 6: 'card' }, { 3: 'gold', 7: 'gem' }, { 1: 'card', 6: 'gold' }];
+export const SURPRISE_GEMS = 15;
+const waveOf = (ten) => (ten < LEAGUE_COUNT ? ten : 1 + (ten * 2) % (WAVES.length - 1));
+
+// story.js knows who comes for the belt; it hands the function over so the two files need not import each other.
+let challengerName = () => '';
+export function setChallenger(fn) { challengerName = fn; }
+
 export function levelInfo(n) {
   const league = Math.min(LEAGUE_COUNT - 1, Math.floor((n - 1) / LEVELS_PER_LEAGUE));
   const stage = ((n - 1) % LEVELS_PER_LEAGUE) + 1;
@@ -53,10 +70,15 @@ export function levelInfo(n) {
   else if (stage === 5) type = 'mini_boss';
   else if (stage === 2 || stage === 7) type = 'crowd';
   const L = league;
-  const diff = 1 + 0.22 * L + 0.035 * (stage - 1);
+  const ten = Math.floor((n - 1) / LEVELS_PER_LEAGUE), past = Math.max(0, ten - (LEAGUE_COUNT - 1)); // tens past the island's first
+  const wave = waveOf(ten), mood = WAVES[wave][stage - 1], surprise = SURPRISES[wave][stage] || '';
+  const diff = (1.1 + 0.22 * L + 0.06 * past + 0.012 * (stage - 1)) * MOOD_DIFF[mood];
   let rivalName, rivalModel = 'Mannequin', rivalTint = null;
   const tints = CITY_TINTS[L];
-  if (type === 'champion') {
+  if (type === 'champion' && n > LEAGUE_COUNT * LEVELS_PER_LEAGUE) {
+    rivalName = challengerName(Math.floor((n - 1) / LEVELS_PER_LEAGUE)); // the story's challenger for the belt
+    rivalTint = tints[(n / 10) % tints.length];
+  } else if (type === 'champion') {
     rivalName = T('rival.boss.' + L);
     rivalModel = CHAMPION_MODEL[L] || 'Mannequin';
     rivalTint = CHAMPION_TINT[L];
@@ -67,8 +89,8 @@ export function levelInfo(n) {
     rivalTint = tints[(n * 3) % tints.length];
   }
   const waves = type === 'crowd' ? crowdWaves(L, stage) : null;
-  const power = Math.round(100 + 38 * (n - 1) + (type === 'champion' ? 40 : type === 'mini_boss' ? 20 : 0));
-  return { n, league: L, stage, type, diff, rivalName, rivalModel, rivalTint, waves, power };
+  const power = Math.max(100, Math.round((100 + 380 * L + 120 * past + 24 * (stage - 1)) * MOOD_POWER[mood] / 10) * 10);
+  return { n, league: L, ten, stage, type, diff, mood, surprise, hp: type === 'crowd' ? 44 : Math.round(115 * (type === 'champion' ? 2.1 : type === 'mini_boss' ? 1.5 : 1)), rivalName, rivalModel, rivalTint, waves, power };
 }
 
 function crowdWaves(L, stage) {

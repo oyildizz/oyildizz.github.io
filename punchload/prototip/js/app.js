@@ -1,11 +1,12 @@
 // Punchload web prototype: screens, save and flow. All visible text comes from strings.json.
 import {
   T, loadStrings, levelInfo, LEAGUE_COUNT, LEVELS_PER_LEAGUE, OUTFITS, MODELS, GLOVES, WEAPONS, SKILLS, STORE,
-  TUNE, PASS_TIERS, PASS_POINTS_PER_TIER, passReward, passLook, outfitColors, seasonSet, isCosmetic, OUTFIT_TIERS, SEASON_MAIN, HIT_TINTS, ALBUM_KEYS, GYM_STATS, DAILY, CARDS, CITY_TINTS,
+  TUNE, PASS_TIERS, PASS_POINTS_PER_TIER, passReward, passLook, outfitColors, seasonSet, isCosmetic, OUTFIT_TIERS, SEASON_MAIN, HIT_TINTS, ALBUM_KEYS, MOODS, MOOD_GOLD, MOOD_GEMS, SURPRISE_GEMS, GYM_STATS, DAILY, CARDS, CITY_TINTS,
 } from './data.js';
 import { THREE, startLoop, loadCore, manager, Showcase, view, renderer, preloadBody, loadRingAssets } from './engine.js';
 import { Fight, getRing } from './fight.js';
 import { sfx, unlockAudio, setSound } from './sfx.js';
+import * as story from './story.js';
 import { GymRoom } from './gymroom.js';
 import { Drill, DRILL, drillFor, multiplier, GEAR_MAX, GEAR_STEP, GEAR_COST } from './drill.js';
 
@@ -52,7 +53,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 function fresh() {
   return {
     v: 2, prologueDone: false, charDone: false, model: 'FighterA', outfit: 'orange', nick: '',
-    level: 1, maxLevel: 1, stars: {}, attempts: {},
+    level: 1, maxLevel: 1, story: 0, stars: {}, attempts: {},
     gold: 300, gems: 50, energy: 5, energyMax: 5, energyAt: Date.now(), gunCharges: 3,
     xp: 0, plevel: 1,
     stats: { power: 0, stamina: 0, speed: 0, agility: 0, accuracy: 0 },
@@ -64,7 +65,13 @@ function fresh() {
     history: [], wins: 0, punchKo: 0, streak: 0, bestStreak: 0, adPass: false, owned: {},
   };
 }
-let save = (() => { try { const s = JSON.parse(store.get()); if (s && s.v === 2) return Object.assign(fresh(), s); } catch (e) {} return fresh(); })();
+let save = (() => { try { const s = JSON.parse(store.get()); if (s && s.v === 2) return upgrade(Object.assign(fresh(), s), s); } catch (e) {} return fresh(); })();
+// Saves from before the story: earlier scenes count as seen (they can be replayed in the file), the latest one plays.
+function upgrade(s, old) {
+  if (old.story == null) s.story = Math.max(0, story.reached(s.maxLevel) - 1);
+  if (s.maxLevel === 60 && s.stars[60]) { s.maxLevel = 61; if (s.level === 60) s.level = 61; } // the road used to end at 60
+  return s;
+}
 function persist() { store.set(JSON.stringify(save)); }
 const ENERGY_MIN = 20;
 function tickEnergy() {
@@ -250,9 +257,10 @@ function prologueFlashback() {
   if (fight) { fight.dispose(); fight = null; }
   sfx.crowdOff(); no3d(); backdrop('none');
   mount(`<div class="abs col" style="inset:0;align-items:center;justify-content:center;background:#000;gap:6px">
-    <div class="caption" id="c1">${T('game.prologue.caption.time')}</div><div class="caption red" id="c2" style="display:none">${T('game.prologue.caption.league')}</div></div>`);
-  setTimeout(() => { const c = $('#c2'); if (c) c.style.display = ''; }, 1500);
-  setTimeout(() => { save.prologueDone = true; persist(); go(save.charDone ? 'lobby' : 'character', { first: true }); }, 4600);
+    <div class="think" id="c0">${T('story.prologue.punch')}</div><div class="caption" id="c1" style="display:none">${T('game.prologue.caption.time')}</div><div class="caption red" id="c2" style="display:none">${T('game.prologue.caption.league')}</div></div>`);
+  setTimeout(() => { const a = $('#c0'), c = $('#c1'); if (a) a.remove(); if (c) c.style.display = ''; }, 3200);
+  setTimeout(() => { const c = $('#c2'); if (c) c.style.display = ''; }, 4600);
+  setTimeout(() => { save.prologueDone = true; persist(); go(save.charDone ? 'lobby' : 'character', { first: true }); }, 7400);
 }
 
 // ---------- character ----------
@@ -320,9 +328,9 @@ screens.lobby = async () => {
   const tag = L.type === 'champion' ? `<span class="pill" style="background:var(--reward);color:#000">${T('game.rival.champion')}</span>` : L.type === 'mini_boss' ? `<span class="pill">${T('game.rival.mini_boss')}</span>` : '';
   mount(`${topbar()}
     <div class="abs" style="right:38px;top:66px;width:320px">
-      <div class="row gap8"><span class="lbl red">${T('league.' + L.league)} \u00b7 ${T('road.place.' + L.league)}</span>
-        <button class="ml-auto chip pressable" id="map">${ic('target')}<span class="lbl" style="font-size:11px">${T('road.title')}</span></button></div>
-      <div class="h1" style="margin-top:8px">${T('lobby.fight.title', save.level)}</div>
+      <div class="row gap8"><span class="lbl red" style="white-space:nowrap">${T('league.' + L.league)}</span>
+        <button class="ml-auto chip pressable" id="map">${ic('target')}<span class="lbl" style="font-size:12px;letter-spacing:.8px;white-space:nowrap">${T('road.title')}</span></button></div>
+      <div class="row gap12" style="margin-top:8px"><div class="h1">${T('lobby.fight.title', save.level)}</div>${moodTag(L)}${nightOf(L) ? `<span class="nightdot" title="${T('level.night.' + L.surprise)}">${ic({ gold: 'coin', card: 'album', gem: 'gem' }[L.surprise])}</span>` : ''}</div>
       <div class="row gap10" style="margin-top:12px"><span class="body muted">${T('lobby.rival')}</span><span class="body b6">${rivalLine}</span>${tag}<span class="ml-auto">${starsHtml(best)}</span></div>
       <div style="margin-top:16px"><button class="btn big" id="fight" style="width:320px"><span class="num">${T('lobby.fight.button')}</span><span class="lbl row gap4" style="color:#fff;letter-spacing:.5px">${ic('bolt')}1</span></button></div>
       <div class="row gap10" style="margin-top:10px">
@@ -331,12 +339,14 @@ screens.lobby = async () => {
         <div class="card acc grow pressable" id="pass" style="height:68px;padding:8px 12px"><div class="row"><span class="lbl muted">${T('pass.screen.title')}</span></div>
           <div class="body b6" style="margin-top:4px">${T('pass.menu', tier, PASS_TIERS)}</div><div class="bar" style="margin-top:8px"><i style="width:${(save.pass.points % PASS_POINTS_PER_TIER)}%;background:var(--reward)"></i></div></div>
       </div>
+      ${storyStrip()}
     </div>
     ${nav()}`);
   wireTop(); wireNav();
   on('#fight', 'click', () => go('brief', { level: save.level }));
   on('#map', 'click', () => go('road'));
   on('#daily', 'click', dailyModal);
+  on('#story', 'click', () => (storyReady() ? playStory(() => go('lobby')) : go('file')));
   on('#pass', 'click', () => go('pass'));
   await showFighter('lobby');
 };
@@ -359,15 +369,95 @@ function dailyModal() {
   return close;
 }
 
+// ---------- story ----------
+const art = (name) => `./img/story/${name}.${/^(page|salih|defne|usta|kerem|hood|seat|champ)/.test(name) ? 'webp' : 'jpg'}`;
+const PORTRAIT = { salih: 'salih', defne: 'defne', usta: 'usta', kerem: 'kerem', hood: 'hood', rival: 'seat', champ0: 'champ-0', champ1: 'champ-1', champ2: 'champ-2', champ3: 'champ-3', champ4: 'champ-4' };
+const storyReady = () => save.story < story.reached(save.maxLevel);
+// The strip under the lobby's fight card: a scene is waiting, or how far the next one is.
+function storyStrip() {
+  const ready = storyReady(), next = story.levelOf(save.story) - save.maxLevel, chapter = Math.floor(save.story / story.SCENES);
+  return `<button class="story-strip pressable ${ready ? 'on' : ''}" id="story" style="background-image:linear-gradient(90deg,#141418 38%,rgba(20,20,24,.25)),url(${art('c' + story.cityOf(chapter))})">
+    <span class="lbl red">${T('story.title')}</span><span class="small">${ready ? T('story.next.now') : T('story.next.in', next)}</span><span class="num ml-auto">\u203a</span></button>`;
+}
+// Plays the next unseen scene and then goes on; a scene counts as seen once it is over or skipped.
+function playStory(then) {
+  const id = save.story;
+  go('scene', { id, then: () => { save.story = Math.max(save.story, id + 1); persist(); then(); } });
+}
+screens.scene = ({ id, then }) => {
+  no3d(); backdrop('none');
+  const sc = story.scene(id);
+  // The pictures of the scene are fetched together, so a tap never waits for one.
+  for (const l of sc.lines) { new Image().src = art(l.art === 'page' ? 'tape' : l.art); if (PORTRAIT[l.speaker]) new Image().src = art(PORTRAIT[l.speaker]); }
+  mount(`<div class="sc-pics" id="pics"></div><div class="sc-shade"></div>
+    <div class="abs lbl sc-place"><span class="red">${story.title(sc.chapter)}</span> \u00b7 ${T('story.kind.' + sc.kind)}</div>
+    <button class="abs chip sc-skip" id="skip"><span class="lbl" style="font-size:12px">${T('story.skip')}</span></button>
+    <div class="sc-text" id="text"></div>
+    <div class="abs row gap6 sc-dots">${sc.lines.map(() => '<i></i>').join('')}<span class="small sc-tap">${T('story.tap')} \u203a</span></div>`, 'sc');
+  let i = -1, over = false, shownArt = '';
+  const pics = $('#pics'), text = $('#text');
+  const end = () => { if (over) return; over = true; then(); };
+  const next = () => {
+    if (over) return;
+    if (++i >= sc.lines.length) { end(); return; }
+    const l = sc.lines[i], paper = l.speaker === 'page';
+    const face = l.art[0] === 'c' && l.art.length === 2 ? PORTRAIT[l.speaker] : '';
+    const key = l.art + '|' + face + (paper ? i : '');
+    if (key !== shownArt) {
+      shownArt = key;
+      const pic = document.createElement('div'); pic.className = 'sc-pic' + (face ? '' : ' item');
+      pic.innerHTML = `<div class="sc-bg" style="background-image:url(${art(paper ? 'tape' : l.art)})"></div>${face ? `<img class="sc-face ${l.speaker}" src="${art(face)}" alt="">` : ''}${paper ? `<div class="sc-page"><span>${esc(l.text)}</span></div>` : ''}`;
+      pics.appendChild(pic);
+      while (pics.children.length > 2) pics.firstChild.remove();
+    }
+    text.innerHTML = paper ? '' : `<div class="lbl red">${esc(l.name)}</div><p class="${l.art === 'phone' ? 'msg' : ''}">${esc(l.text)}</p>`;
+    restart(text, 'in');
+    ui.querySelectorAll('.sc-dots i').forEach((d, k) => d.classList.toggle('on', k <= i));
+    if (l.art === 'phone') sfx.buzz(); else if (paper) sfx.page();
+  };
+  safeEl.addEventListener('click', (e) => { if (!e.target.closest('#skip')) next(); });
+  on('#skip', 'click', end);
+  next();
+};
+// The file: every chapter so far, the lessons found, and each scene to watch again.
+screens.file = ({ chapter } = {}) => {
+  no3d(); backdrop('plain');
+  const last = Math.floor((save.story - 1) / story.SCENES), top = Math.max(0, last);
+  let sel = chapter != null ? chapter : top;
+  const seen = (id) => id < save.story;
+  const pages = Array.from({ length: story.CITIES }, (_, c) => seen(c * story.SCENES + 3)).filter(Boolean).length;
+  const render = () => {
+    const base = sel * story.SCENES, done = seen(base + 3), les = story.lesson(sel);
+    const b = story.book(sel), books = [0, 1, 2].filter((k) => k <= story.book(top));
+    const list = Array.from({ length: top + 2 }, (_, c) => c).filter((c) => story.book(c) === b);
+    mount(`${header(T('story.title'), `<span class="small">${T('story.pages', pages)}</span>`)}
+      ${books.length > 1 ? `<div class="abs tabs" style="left:190px;top:18px">${books.map((k) => `<button class="${k === b ? 'on' : ''}" data-book="${k}"><span class="lbl" style="font-size:12px">${T('story.book.' + k)}</span></button>`).join('')}</div>` : ''}
+      <div class="fl-stage" style="background-image:linear-gradient(0deg,rgba(10,10,12,.9),rgba(10,10,12,0) 60%),url(${art('c' + story.cityOf(sel))})">
+        ${les ? `<div class="sc-page ${done ? '' : 'blank'}"><span>${done ? esc(les) : '?'}</span></div>` : `<img class="fl-face" src="${art('seat')}" alt="">`}
+        <div class="fl-name"><div class="lbl red">${les ? T('story.book.0') : T('road.tab.' + story.cityOf(sel))}</div><div class="h2" style="margin-top:4px">${story.title(sel)}</div></div></div>
+      <div class="fl-list">${[0, 1, 2, 3].map((k) => { const id = base + k, ok = seen(id); return `<button class="fl-row ${ok ? 'pressable' : 'off'}" data-id="${id}">
+          <span class="grow"><span class="body b6">${T('story.kind.' + k)}</span><span class="small fl-line">${ok ? esc(story.scene(id).lines[0].text) : T('story.locked', story.levelOf(id))}</span></span>${ok ? '<span class="num">\u203a</span>' : ic('lock')}</button>`; }).join('')}</div>
+      <div class="fl-shelf scrollx">${list.map((c) => { const open = c <= top; return `<button class="fl-card ${c === sel ? 'on' : ''} ${open ? '' : 'off'}" data-c="${c}" style="background-image:linear-gradient(0deg,rgba(10,10,12,.95),rgba(10,10,12,.15)),url(${art('c' + story.cityOf(c))})">
+          ${seen(c * story.SCENES + 3) ? '<i class="fl-tick"></i>' : ''}<span class="num">${open ? story.title(c) : '?'}</span></button>`; }).join('')}</div>`);
+    on('#back', 'click', () => go('lobby'));
+    on('[data-book]', 'click', (e, el) => { const k = +el.dataset.book; sel = k === story.book(top) ? top : k === 0 ? 0 : story.CITIES; render(); });
+    on('[data-c]', 'click', (e, el) => { const c = +el.dataset.c; if (c > top) { toast(T('story.locked', story.levelOf(c * story.SCENES))); return; } sel = c; render(); });
+    on('[data-id]', 'click', (e, el) => { const id = +el.dataset.id; if (seen(id)) go('scene', { id, then: () => go('file', { chapter: sel }) }); });
+    const cur = ui.querySelector('.fl-card.on'); if (cur) cur.scrollIntoView({ block: 'nearest', inline: 'center' });
+  };
+  render();
+};
+
 // ---------- road ----------
 screens.road = ({ league } = {}) => {
   no3d(); backdrop('plain');
-  const curLeague = Math.min(LEAGUE_COUNT - 1, Math.floor((save.maxLevel - 1) / LEVELS_PER_LEAGUE));
+  const curLeague = Math.floor((save.maxLevel - 1) / LEVELS_PER_LEAGUE); // past the island the tens go on, one tab per chapter of the story
+  const tabName = (i) => (i < LEAGUE_COUNT ? T('road.tab.' + i) : story.title(i));
   let lg = league != null ? league : Math.min(curLeague, Math.floor((save.level - 1) / LEVELS_PER_LEAGUE));
   let sel = save.level;
   if (Math.floor((sel - 1) / LEVELS_PER_LEAGUE) !== lg) sel = Math.min(save.maxLevel, lg * 10 + 1);
   const render = () => {
-    const tint = hex(CITY_TINTS[lg][0]);
+    const tint = hex(CITY_TINTS[Math.min(lg, LEAGUE_COUNT - 1)][0]);
     const W = S.W - S.sl - S.sr;
     const pts = [];
     for (let i = 0; i < 10; i++) pts.push([70 + i * ((W - 140) / 9), 205 + (i % 2 ? -42 : 30) + (i === 9 ? -10 : 0)]);
@@ -375,33 +465,38 @@ screens.road = ({ league } = {}) => {
     const cleared = Object.keys(save.stars).filter((k) => Math.floor((k - 1) / 10) === lg).length;
     mount(`${header(T('road.title'), wallet())}
       <div class="abs" style="inset:0;background:radial-gradient(ellipse 70% 60% at 50% 60%,${tint}33,rgba(0,0,0,0) 70%);pointer-events:none"></div>
-      <div class="abs tabs scrollx" style="left:24px;right:24px;top:60px">${Array.from({ length: LEAGUE_COUNT }, (_, i) => {
+      <div class="abs tabs scrollx" style="left:24px;right:24px;top:60px">${Array.from({ length: Math.max(LEAGUE_COUNT, curLeague + 1) }, (_, i) => {
         const locked = i > curLeague;
-        return `<button class="${i === lg ? 'on' : ''} ${locked ? 'lock' : ''}" data-lg="${i}"><span class="lbl" style="font-size:12px">${T('road.tab.' + i)}</span><span class="small" style="margin-left:6px">${locked ? ic('lock') : T('road.city.progress', Object.keys(save.stars).filter((k) => Math.floor((k - 1) / 10) === i).length, 10)}</span></button>`;
+        return `<button class="${i === lg ? 'on' : ''} ${locked ? 'lock' : ''}" data-lg="${i}"><span class="lbl" style="font-size:12px">${tabName(i)}</span><span class="small" style="margin-left:6px">${locked ? ic('lock') : T('road.city.progress', Object.keys(save.stars).filter((k) => Math.floor((k - 1) / 10) === i).length, 10)}</span></button>`;
       }).join('')}</div>
-      <div class="abs lbl muted" style="left:24px;top:104px">${T('league.' + lg + '.upper')} \u00b7 ${T('road.place.' + lg)} \u00b7 ${T('road.city.progress', cleared, 10)}</div>
+      <div class="abs lbl muted" style="left:24px;top:104px">${T('league.' + Math.min(lg, LEAGUE_COUNT - 1) + '.upper')} \u00b7 ${lg < LEAGUE_COUNT ? T('road.place.' + lg) : T('road.tab.' + story.cityOf(lg))} \u00b7 ${T('road.city.progress', cleared, 10)}</div>
       <svg class="abs" style="left:0;top:0;pointer-events:none" width="${W}" height="${S.H}"><polyline points="${pts.map((p) => p.join(',')).join(' ')}" fill="none" stroke="#2A2A31" stroke-width="3" stroke-dasharray="2 8" stroke-linecap="round"/></svg>
       ${pts.map((p, i) => {
         const n = lg * 10 + i + 1, inf = levelInfo(n), st = save.stars[n] || 0, open = n <= save.maxLevel;
-        const cls = ['stop', st ? 'done' : '', n === save.maxLevel ? 'cur' : '', n === sel ? 'sel' : '', inf.type === 'champion' ? 'boss' : ''].join(' ');
+        const cls = ['stop', st ? 'done' : '', n === save.maxLevel ? 'cur' : '', n === sel ? 'sel' : '', inf.type === 'champion' ? 'boss' : '', inf.mood === 'h' ? 'hard' : inf.mood === 'v' ? 'vhard' : ''].join(' ');
         const note = n === save.maxLevel ? T('road.note.here') : inf.type === 'champion' ? T('road.note.final') : inf.type === 'mini_boss' ? T('road.note.mini_boss') : '';
-        return `<button class="${cls}" data-n="${n}" style="left:${p[0]}px;top:${p[1]}px;${open ? '' : 'opacity:.4'}">${st ? `<span class="st">${starsHtml(st, 3, 10)}</span>` : ''}${inf.type === 'champion' ? ic('flame', 'l') : open ? n : ic('lock')}${note ? `<span class="nt">${note}</span>` : ''}</button>`;
+        return `<button class="${cls}" data-n="${n}" style="left:${p[0]}px;top:${p[1]}px;${open ? '' : 'opacity:.4'}">${st ? `<span class="st">${starsHtml(st, 3, 10)}</span>` : ''}${inf.type === 'champion' ? ic('flame', 'l') : open ? n : ic('lock')}${nightOf(inf) ? `<span class="gift">${ic({ gold: 'coin', card: 'album', gem: 'gem' }[inf.surprise])}</span>` : ''}${note ? `<span class="nt">${note}</span>` : ''}</button>`;
       }).join('')}
       <div class="abs row gap14" style="left:24px;right:24px;bottom:16px">
-        <div class="grow"><div class="body b6">${T('brief.title', sel)} \u00b7 ${L.type === 'crowd' ? T('lobby.waves', L.waves.length) : esc(L.rivalName)}</div>
-          <div class="small">${T('road.next.detail', T('brief.rule.' + L.type + '.title').replace(/^[^:]*: /, ''), L.power)}</div></div>
+        <div class="grow"><div class="body b6 row gap10">${moodTag(L)}<span>${T('brief.title', sel)} \u00b7 ${L.type === 'crowd' ? T('lobby.waves', L.waves.length) : esc(L.rivalName)}</span></div>
+          <div class="small" style="margin-top:3px">${T('road.next.detail', T('brief.rule.' + L.type + '.title').replace(/^[^:]*: /, ''), L.power)}</div></div>
         <button class="btn big ${sel <= save.maxLevel ? '' : 'dis'}" id="ready" style="width:240px"><span class="num">${T('road.button.ready')}</span><span class="num">\u203a</span></button>
       </div>`);
+    const cur = ui.querySelector('.tabs .on'); if (cur) cur.scrollIntoView({ block: 'nearest', inline: 'center' });
     on('#back', 'click', () => go('lobby'));
-    on('[data-lg]', 'click', (e, el) => { const i = +el.dataset.lg; if (i > curLeague) { toast(T('album.tab.locked', T('road.tab.' + i))); return; } lg = i; sel = Math.min(save.maxLevel, lg * 10 + 10); if (Math.floor((save.maxLevel - 1) / 10) !== lg) sel = lg * 10 + 1; render(); });
+    on('[data-lg]', 'click', (e, el) => { const i = +el.dataset.lg; if (i > curLeague) { toast(T('album.tab.locked', tabName(i))); return; } lg = i; sel = Math.min(save.maxLevel, lg * 10 + 10); if (Math.floor((save.maxLevel - 1) / 10) !== lg) sel = lg * 10 + 1; render(); });
     on('[data-n]', 'click', (e, el) => { const n = +el.dataset.n; if (n > save.maxLevel) return; sel = n; render(); });
     on('#ready', 'click', () => go('brief', { level: sel }));
   };
   render();
 };
 
+// The surprise of a level, until it is won for the first time.
+function nightOf(L) { return save.stars[L.n] ? '' : L.surprise; }
+const moodTag = (L) => (L.mood === 'h' || L.mood === 'v' ? `<span class="diff ${MOODS[L.mood]}" style="font-size:13px;padding:2px 8px">${T('brief.difficulty.' + MOODS[L.mood])}</span>` : '');
 // ---------- brief ----------
 screens.brief = ({ level }) => {
+  if (storyReady()) { playStory(() => go('brief', { level })); return; }
   no3d(); backdrop('plain');
   const L = levelInfo(level);
   const rule = L.type;
@@ -414,12 +509,12 @@ screens.brief = ({ level }) => {
   const gunOn = crowd && save.gunWanted && save.gunCharges > 0;
   // Same rule as LevelBrief.DifficultyOf in the game.
   const DIFF = ['easy', 'normal', 'hard', 'very_hard'];
-  let di = L.type === 'champion' ? 3 : L.type === 'mini_boss' ? 2 : 1;
+  let di = DIFF.indexOf(MOODS[L.mood]);
   if (!ready) di++; if (crowd && !gunOn) di++;
   const diff = DIFF[Math.min(3, di)];
   const boosterNote = gunOn ? T('brief.booster.on') : save.gunCharges > 0 ? T('brief.booster.off')
     : save.gold >= GUN_PRICE ? T('brief.booster.buy', GUN_PRICE) : T('brief.booster.poor', GUN_PRICE);
-  const hpEst = Math.round((70 + 9 * L.stage) * L.diff * (L.type === 'champion' ? 2.1 : L.type === 'mini_boss' ? 1.5 : 1));
+  const hpEst = Math.round(L.hp * L.diff);
   const right = L.type === 'crowd'
     ? `<div class="lbl muted">${T('brief.waves')}</div><div class="col gap6" style="margin-top:8px">${L.waves.map((w, i) => {
         const parts = [w.fast ? T('brief.wave.fast', w.fast) : '', w.armored ? T('brief.wave.armored', w.armored) : ''].filter(Boolean);
@@ -439,6 +534,8 @@ screens.brief = ({ level }) => {
     <!-- The Play button is pinned to the bottom; the details above it scroll if the screen is short. -->
     <div class="abs col gap10 scroll" style="right:24px;top:84px;bottom:82px;width:330px">
       <div class="row gap8"><span class="lbl muted">${T('brief.difficulty.label')}</span><span class="diff ${diff} ml-auto">${T('brief.difficulty.' + diff)}</span></div>
+      ${nightOf(L) ? `<div class="night row gap10">${ic({ gold: 'coin', card: 'album', gem: 'gem' }[L.surprise], 'l')}<span><span class="body b6">${T('level.night.' + L.surprise)}</span><span class="small">${T('level.night.' + L.surprise + '.body', SURPRISE_GEMS)}</span></span></div>`
+        : MOOD_GOLD[L.mood] > 1 ? `<div class="small gold" style="margin-top:-4px">${T('level.hard.reward', String(MOOD_GOLD[L.mood]).replace('.', ','))}</div>` : ''}
       <div class="card" style="padding:12px 14px">${right}</div>
       <div class="row gap8"><span class="lbl muted">${T('brief.power.label')}</span><span class="num ${ready ? 'teal' : 'gold'}">${pw}</span><span class="small">${T('brief.power.recommended', L.power)}</span>
         <span class="small ml-auto ${ready ? 'teal' : 'gold'}">${ready ? T('brief.power.ready') : ''}</span></div>
@@ -741,27 +838,29 @@ function winLevel(level, r) {
   const L = r.info;
   const first = !save.stars[level];
   save.stars[level] = Math.max(save.stars[level] || 0, r.stars);
-  let gold = Math.round((40 + 6 * L.stage) * (1 + 0.3 * L.league) * (L.type === 'champion' ? 3 : L.type === 'mini_boss' ? 1.6 : 1));
+  let gold = Math.round((40 + 6 * L.stage) * (1 + 0.3 * L.league) * (L.type === 'champion' ? 1.7 : L.type === 'mini_boss' ? 1.2 : 1) * MOOD_GOLD[L.mood]);
+  const night = first ? L.surprise : '';
+  if (night === 'gold') gold *= 3;
   if (first) gold *= 2;
   if (r.cage) gold *= 2;
   save.streak++; save.bestStreak = Math.max(save.bestStreak, save.streak);
   if (save.streak >= 3) gold = Math.round(gold * 1.2);
-  const gems = L.type === 'champion' ? 25 : L.type === 'mini_boss' ? 8 : first ? 3 : 0;
+  const gems = (L.type === 'champion' ? 25 : L.type === 'mini_boss' ? 8 : first ? 3 : 0) + (first ? MOOD_GEMS[L.mood] : 0) + (night === 'gem' ? SURPRISE_GEMS : 0);
   const xp = 30 + L.stage * 4 + L.league * 15;
   save.gold += gold; save.gems += gems; addXp(xp); addPass(40);
   save.wins++;
-  let card = null;
-  if (Math.random() < 0.65 || L.type === 'champion') {
+  let card = null, cards = 0;
+  for (let k = night === 'card' ? 2 : Math.random() < 0.65 || L.type === 'champion' ? 1 : 0; k > 0; k--) {
     const base = Math.min(3, L.league) * 10;
     const i = L.type === 'champion' ? base + 9 : base + Math.floor(Math.random() * 9);
     card = ALBUM_KEYS[i];
-    save.album[card] = (save.album[card] || 0) + 1;
+    save.album[card] = (save.album[card] || 0) + 1; cards++;
   }
-  if (level === save.maxLevel) save.maxLevel = Math.min(LEAGUE_COUNT * LEVELS_PER_LEAGUE, level + 1);
+  if (level === save.maxLevel) save.maxLevel = level + 1; // the island never ends
   save.level = Math.min(save.maxLevel, level + 1);
   save.history.unshift({ n: level, won: true, wave: r.wave }); save.history = save.history.slice(0, 8);
   task('clear'); persist();
-  go('result', { level, r, gold, gems, xp, card, first });
+  go('result', { level, r, gold, gems, xp, card, cards, first, night });
 }
 function loseLevel(level, r) {
   const L = r.info;
@@ -773,14 +872,14 @@ function loseLevel(level, r) {
   go('loss', { level, r, gold, lost });
 }
 
-screens.result = async ({ level, r, gold, gems, xp, card, first }) => {
+screens.result = async ({ level, r, gold, gems, xp, card, cards = 1, first, night }) => {
   backdrop('lobby');
   const L = r.info;
   let doubled = false;
   const render = () => {
     mount(`
       <div class="abs" style="right:38px;top:34px;width:340px">
-        <div class="lbl red">${T('result.kicker.win', T('league.' + L.league))} \u00b7 ${T('brief.title', level)}</div>
+        <div class="lbl ${night ? 'gold' : 'red'}">${night ? T('level.night.' + night) : T('result.kicker.win', T('league.' + L.league))} \u00b7 ${T('brief.title', level)}</div>
         <div class="row gap12" style="margin-top:8px"><div class="h1">${T('result.title.knockout')}</div><span style="margin-top:6px">${starsHtml(r.stars, 3, 22)}</span></div>
         <div class="row gap8" style="margin-top:14px">
           ${[[T('result.stat.damage'), fmt(r.dmg)], [T('gym.stat.accuracy'), '%' + r.acc], [T('proto.combo'), r.maxCombo + 'x']].map(([k, v]) => `<div class="tile grow"><div class="lbl muted" style="font-size:11px">${k}</div><div class="num" style="margin-top:4px">${v}</div></div>`).join('')}
@@ -788,9 +887,9 @@ screens.result = async ({ level, r, gold, gems, xp, card, first }) => {
         <div class="row gap8" style="margin-top:8px">
           <div class="tile grow card acc"><div class="row gap6 gold">${ic('coin')}<span class="lbl" style="font-size:11px">${T('result.reward.gold')}</span></div><div class="num gold" style="margin-top:4px">+${fmt(doubled ? gold * 2 : gold)}</div></div>
           <div class="tile grow"><div class="row gap6 teal"><span class="lbl" style="font-size:11px">${T('proto.xp')}</span></div><div class="num" style="margin-top:4px">+${xp}</div></div>
-          <div class="tile grow"><div class="row gap6" style="color:var(--gem)">${card ? ic('album') : ic('gem')}<span class="lbl" style="font-size:11px">${card ? T('proto.card') : T('result.reward.gems')}</span></div><div class="num" style="margin-top:4px">${card ? '+1' : '+' + gems}</div></div>
+          <div class="tile grow"><div class="row gap6" style="color:var(--gem)">${card ? ic('album') : ic('gem')}<span class="lbl" style="font-size:11px">${card ? T('proto.card') : T('result.reward.gems')}</span></div><div class="num" style="margin-top:4px">${card ? '+' + cards : '+' + gems}</div></div>
         </div>
-        ${card ? `<div class="small" style="margin-top:6px">${T('album.grant.cards', 1)} \u00b7 ${T('album.card.' + card + '.name')}${gems ? ' \u00b7 +' + gems + ' ' + T('result.reward.gems') : ''}</div>` : ''}
+        ${card ? `<div class="small" style="margin-top:6px">${T('album.grant.cards', cards)} \u00b7 ${T('album.card.' + card + '.name')}${gems ? ' \u00b7 +' + gems + ' ' + T('result.reward.gems') : ''}</div>` : ''}
         <button class="btn reward ${doubled ? 'dis' : ''}" id="dbl" style="margin-top:12px">${doubled
           ? `<span class="num">${T('proto.double.done')}</span>${ic('coin')}`
           : `<span class="col" style="align-items:flex-start"><span class="num" style="font-size:22px">${T('proto.double.title')}</span><span class="small" style="color:#000;opacity:.8">${T('proto.double', fmt(gold))}</span></span><span class="adtag">\u25b6 ${T('proto.double.ad')}</span>`}</button>
@@ -800,7 +899,7 @@ screens.result = async ({ level, r, gold, gems, xp, card, first }) => {
         </div>
       </div>`);
     on('#next', 'click', () => go('brief', { level: save.level }));
-    on('#menu', 'click', () => go('lobby'));
+    on('#menu', 'click', () => { if (storyReady()) playStory(() => go('lobby')); else go('lobby'); });
     on('#dbl', 'click', () => { if (doubled) return; doubled = true; save.gold += gold; persist(); sfx.coin(); render(); });
   };
   render();
@@ -1381,7 +1480,7 @@ screens.profile = async () => {
   const punchShare = save.wins ? Math.min(100, Math.round((save.punchKo / Math.max(1, save.punchKo + save.wins * 2)) * 100)) : 50;
   mount(`${header(T('profile.title'))}
     <div class="abs col gap8" style="right:24px;top:62px;width:360px">
-      <div><div class="h2">${esc(save.nick)}</div><div class="small">Sv ${save.plevel} \u00b7 ${T('lobby.player.line', T('league.' + Math.floor((save.maxLevel - 1) / 10)), save.maxLevel)}</div></div>
+      <div><div class="h2">${esc(save.nick)}</div><div class="small">Sv ${save.plevel} \u00b7 ${T('lobby.player.line', T('league.' + Math.min(LEAGUE_COUNT - 1, Math.floor((save.maxLevel - 1) / 10))), save.maxLevel)}</div></div>
       <div class="row gap8">${[[save.wins, 'profile.stat.wins'], [save.punchKo, 'profile.stat.punch_ko'], [save.bestStreak, 'profile.stat.best_streak']].map(([v, k]) => `<div class="tile grow"><div class="num">${v}</div><div class="small">${T(k)}</div></div>`).join('')}</div>
       <div class="lbl muted" style="margin-top:4px">${T('profile.style.title')}</div>
       <div class="row gap8"><div class="bar grow" style="height:6px"><i style="width:${punchShare}%"></i></div><span class="small">${T('profile.style.punch', punchShare)} \u00b7 ${T('profile.style.gun', 100 - punchShare)}</span></div>
