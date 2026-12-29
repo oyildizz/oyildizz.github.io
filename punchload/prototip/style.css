@@ -130,7 +130,7 @@ input.name{-webkit-user-select:text;user-select:text;touch-action:auto}
 @keyframes barhit{0%{box-shadow:0 0 0 2px var(--danger),0 0 22px var(--danger);translate:0 0}15%{translate:-7px 0}30%{translate:6px 0}45%{translate:-4px 0}60%{translate:2px 0}100%{box-shadow:0 0 0 0 transparent;translate:0 0}}
 .hud-bar.hit>i{animation:barred .42s}
 @keyframes barred{0%,35%{background:var(--danger)!important;filter:brightness(1.4)}}
-.hud-bar.flash{animation:barflash .22s ease-out}
+.hud-bar.lit{animation:barflash .22s ease-out}
 @keyframes barflash{0%{box-shadow:0 0 0 2px #fff,0 0 14px rgba(255,255,255,.8)}100%{box-shadow:none}}
 #php.hit{animation:phphit .42s}
 @keyframes phphit{0%,40%{color:var(--danger);transform:scale(1.25)}100%{transform:none}}
@@ -466,3 +466,5 @@ input.name{-webkit-user-select:text;user-select:text;touch-action:auto}
 .pill{white-space:nowrap;flex:none}
 .lb-rival{margin-top:12px;white-space:nowrap}.lb-rival .nm{min-width:0;overflow:hidden;text-overflow:ellipsis}.lb-rival .pill{letter-spacing:.3px}
 .shelfcard.locked .small{font-size:11px}.gearshelf:not(.gymshelf) .shelfcard .num{font-size:18px;max-width:58%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.br-slot.off .small{overflow:hidden}
+@media (max-width:760px){.lossface{transform:translateX(-50%);opacity:.55}}

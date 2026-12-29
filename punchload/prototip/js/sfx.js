@@ -77,6 +77,7 @@ export const sfx = {
   whoosh() { play('whoosh', 0.5, 0.8); },
   block() { play('block', 0.6); },
   hurt() { play('hurt', 0.85, 0.95); },
+  crackSoft() { play('kick', 0.7); },
   crack() { play('kick', 0.95); play('ooh', 0.35, 1, 0.12); },
   shot(gun) { if (gun === 'Shotgun') play('shotgun', 0.6); else if (gun === 'Sniper') play('sniper', 0.6); else play('pistol', gun === 'MachineGun' ? 0.4 : 0.6, gun === 'MachineGun' ? 1.12 : 1); },
   ko() { play('ko', 1, 0.95); play('ooh', 0.6, 1, 0.15); },
