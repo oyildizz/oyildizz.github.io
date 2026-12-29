@@ -1,4 +1,5 @@
 // Gym interiors: a 3D room per gym, equipment per stat and the fighter training at it.
+import { aspect } from './stage.js';
 import { THREE, view, renderer, makeFighter, loadTex, clips } from './engine.js';
 
 // Shared station layout. The camera looks down +z, so screen right is -x.
@@ -208,7 +209,7 @@ function ropeTiming() {
 export class GymRoom {
   constructor() {
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 60);
+    this.camera = new THREE.PerspectiveCamera(48, aspect(), 0.1, 60);
     this.kind = null; this.room = null; this.fighter = null; this.coach = null; this.fighterKey = '';
     this.camPos = new THREE.Vector3(0, 2.6, -5.4); this.look = new THREE.Vector3(0, 1.25, 2.2);
     this.camGoal = this.camPos.clone(); this.lookGoal = this.look.clone();
@@ -474,7 +475,7 @@ export class GymRoom {
   setWeights(fill) { this.weightFill = fill; }
   activate(update) {
     view.scene = this.scene; view.camera = this.camera; view.visible = true;
-    this.camera.aspect = window.innerWidth / window.innerHeight; this.camera.updateProjectionMatrix();
+    this.camera.aspect = aspect(); this.camera.updateProjectionMatrix();
     renderer.setClearColor(0x050506, 1);
     view.update = (dt, rdt) => { this.update(dt); if (update) update(dt, rdt); };
   }

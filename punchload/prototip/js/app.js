@@ -1,34 +1,36 @@
 // Punchload web prototype: screens, save and flow. All visible text comes from strings.json.
 import {
-  T, loadStrings, levelInfo, LEAGUE_COUNT, LEVELS_PER_LEAGUE, MODELS, LOOK_COLORS, GLOVES, WEAPONS, SKILLS, STORE,
+  T, loadStrings, levelInfo, rivalHealth, LEAGUE_COUNT, LEVELS_PER_LEAGUE, MODELS, LOOK_COLORS, GLOVES, WEAPONS, SKILLS, STORE,
   TUNE, PASS_TIERS, PASS_POINTS_PER_TIER, passReward, passLook, outfitColors, seasonSet, isCosmetic, OUTFIT_TIERS, SEASON_MAIN, HIT_TINTS, ALBUM_KEYS, MOODS, MOOD_GOLD, MOOD_GEMS, SURPRISE_GEMS, GYM_STATS, DAILY, CARDS, crowdLooks, RIVAL_BODY, lookPicture,
 } from './data.js';
-import { THREE, startLoop, loadCore, manager, Showcase, partsOf, view, renderer, preloadBody, loadRingAssets } from './engine.js';
+import { THREE, startLoop, facePicture, loadCore, manager, Showcase, partsOf, view, renderer, preloadBody, loadRingAssets } from './engine.js';
 import { Fight, getRing } from './fight.js';
 import { sfx, unlockAudio, setSound, setMusic, playMusic, fetchSounds, soundState } from './sfx.js';
 import * as story from './story.js';
+import { isTurned, turn, pointer } from './stage.js';
 import { GymRoom } from './gymroom.js';
 import { Drill, DRILL, drillFor, multiplier, GEAR_MAX, GEAR_STEP, GEAR_COST } from './drill.js';
 
 // ---------- stage scaling ----------
 const bg = document.getElementById('bg');
 const ui = document.getElementById('ui');
-const S = { s: 1, W: 844, H: 390, sl: 0, sr: 0, ox: 0, oy: 0 };
+const S = { s: 1, W: 844, H: 390, sl: 0, sr: 0 };
 const probe = document.createElement('div');
-probe.style.cssText = 'position:fixed;left:0;top:0;padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right);visibility:hidden;pointer-events:none';
+probe.style.cssText = 'position:fixed;left:0;top:0;padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right);padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom);visibility:hidden;pointer-events:none';
 document.body.appendChild(probe);
 // iPhone Safari: size to the visible area (toolbars and tab bar excluded) and keep the stage pinned to it,
 // so the screens don't slide or get cut when the bars move or the page is nudged.
 const vv = window.visualViewport;
 function layout() {
-  const w = vv ? vv.width : window.innerWidth, h = vv ? vv.height : window.innerHeight;
+  const vw = vv ? vv.width : window.innerWidth, vh = vv ? vv.height : window.innerHeight, side = isTurned();
+  const w = side ? vh : vw, h = side ? vw : vh;
   const ox = vv ? vv.offsetLeft : 0, oy = vv ? vv.offsetTop : 0;
-  S.ox = ox; S.oy = oy;
   S.s = Math.min(w / 760, h / 390);
   S.W = w / S.s; S.H = h / S.s;
   const cs = getComputedStyle(probe);
-  S.sl = (parseFloat(cs.paddingLeft) || 0) / S.s; S.sr = (parseFloat(cs.paddingRight) || 0) / S.s;
-  for (const el of [bg, ui]) { el.style.width = S.W + 'px'; el.style.height = S.H + 'px'; el.style.left = ox + 'px'; el.style.top = oy + 'px'; el.style.transform = `scale(${S.s})`; }
+  S.sl = (parseFloat(side ? cs.paddingTop : cs.paddingLeft) || 0) / S.s; S.sr = (parseFloat(side ? cs.paddingBottom : cs.paddingRight) || 0) / S.s;
+  for (const el of [bg, ui]) { el.style.width = S.W + 'px'; el.style.height = S.H + 'px'; el.style.left = ox + 'px'; el.style.top = oy + 'px'; el.style.transform = `${turn(vw)}scale(${S.s})`; }
+  document.body.classList.toggle('turned', side);
   ui.style.setProperty('--sl', S.sl + 'px'); ui.style.setProperty('--sr', S.sr + 'px');
 }
 window.addEventListener('resize', layout);
@@ -75,6 +77,8 @@ function upgrade(s, old) {
 }
 function persist() { store.set(JSON.stringify(save)); }
 const ENERGY_MIN = 20;
+// Bought energy can stand above the full tank; '25/5' would only confuse.
+const energyText = () => (save.energy > save.energyMax ? save.energy : save.energy + '/' + save.energyMax);
 function tickEnergy() {
   if (save.energy >= save.energyMax) { save.energyAt = Date.now(); return; }
   const n = Math.floor((Date.now() - save.energyAt) / (ENERGY_MIN * 60000));
@@ -168,7 +172,9 @@ async function showFoes(L) {
     await show.setGroup(who.map((id) => ({ name: id ? RIVAL_BODY[id] : L.rivalModel, opts: { picture: id && lookPicture(id), glove: 0x1C1B22 } })));
   }
   if (current !== 'brief') return;
-  show.framing(L.type === 'crowd' ? 'crowd' : 'brief'); show.activate();
+  // the middle of the room the two columns leave
+  const left = S.sl + 24 + 280, right = S.W - S.sr - 24 - 236;
+  show.framing(L.type === 'crowd' ? 'crowd' : 'brief', (left + right) / 2 / S.W); show.activate();
 }
 async function showFighter(frame = 'lobby', tryVariant = -1) {
   const look = passLook(save, tryVariant);
@@ -194,7 +200,7 @@ function topbar() {
       <div class="row gap8" style="margin-top:3px"><span class="small">Sv ${save.plevel}</span><div class="bar" style="width:84px"><i style="width:${Math.round((save.xp / xpNeed()) * 100)}%"></i></div></div></div>
   </div>
   <div class="abs row gap14" style="top:22px;right:24px">
-    <div class="row gap6 pressable" data-go="store">${ic('bolt')}<span class="body b6 tab">${save.energy}/${save.energyMax}</span></div><div class="sep"></div>
+    <div class="row gap6 pressable" data-go="store">${ic('bolt')}<span class="body b6 tab">${energyText()}</span></div><div class="sep"></div>
     <div class="row gap6 pressable" data-go="store"><span class="gold row">${ic('coin')}</span><span class="body b6 tab">${fmt(save.gold)}</span></div><div class="sep"></div>
     <div class="row gap6 pressable" data-go="store"><span class="row" style="color:var(--gem)">${ic('gem')}</span><span class="body b6 tab">${fmt(save.gems)}</span></div><div class="sep"></div>
     <button class="muted row" id="set">${ic('gear', 'l')}</button>
@@ -217,7 +223,7 @@ function header(title, extra = '') {
   return `<div class="hdr"><button class="iconbtn" id="back">${ic('back')}</button><div class="h2">${title}</div><div class="ml-auto row gap14">${extra}</div></div>`;
 }
 function wallet() {
-  return `<span class="row gap6">${ic('bolt')}<span class="body b6 tab">${save.energy}/${save.energyMax}</span></span><span class="row gap6"><span class="gold row">${ic('coin')}</span><span class="body b6 tab">${fmt(save.gold)}</span></span><span class="row gap6"><span class="row" style="color:var(--gem)">${ic('gem')}</span><span class="body b6 tab">${fmt(save.gems)}</span></span>`;
+  return `<span class="row gap6">${ic('bolt')}<span class="body b6 tab">${energyText()}</span></span><span class="row gap6"><span class="gold row">${ic('coin')}</span><span class="body b6 tab">${fmt(save.gold)}</span></span><span class="row gap6"><span class="row" style="color:var(--gem)">${ic('gem')}</span><span class="body b6 tab">${fmt(save.gems)}</span></span>`;
 }
 
 // ---------- router ----------
@@ -232,12 +238,19 @@ function go(name, params = {}) {
 window.__go = go; window.__sound = soundState;
 
 // ---------- boot ----------
+// Browsers keep a page silent until it is touched: the first touch anywhere switches the sound on.
+function firstTouch() {
+  unlockAudio(); setSound(save.settings.sound); setMusic(save.settings.music !== false);
+  if (soundState().state === 'running') for (const n of TOUCHES) document.removeEventListener(n, firstTouch, true);
+}
+const TOUCHES = ['touchend', 'pointerup', 'click', 'keydown'];
+for (const n of TOUCHES) document.addEventListener(n, firstTouch, true);
+
 screens.boot = async () => {
   bg.innerHTML = '<div class="bd-boot"></div><div class="bd-boot-s"></div>'; no3d();
   mount(`<div class="abs col boot">
     <div class="logo">PUNCH<b>LOAD</b></div>
-    <div class="lbl boot-tag" id="tag">&nbsp;</div>
-    <div id="go" class="boot-go"></div></div>
+    <div class="lbl boot-tag" id="tag">&nbsp;</div></div>
     <div class="abs boot-bar"><div class="row"><span class="small" id="step">&nbsp;</span><span class="small ml-auto tab" id="pct"></span></div><div class="bar"><i id="pb" style="width:0%"></i></div></div>`);
   const pb = $('#pb'), step = $('#step'), pct = $('#pct');
   let shown = 0;
@@ -251,14 +264,9 @@ screens.boot = async () => {
   await Promise.all([preloadBody(save.model), preloadBody('FighterA'), loadRingAssets(), preloadBody('Referee'), preloadBody('Coach')]);
   await getRing().build();
   pb.style.width = '100%'; pct.textContent = T('boot.percent', 100); step.textContent = T('boot.step.ready');
-  $('#go').innerHTML = `<button class="btn big" id="start"><span class="num">${T('proto.tap_start')}</span><span class="num">\u203a</span></button>`;
-  $('.boot-bar').classList.add('done');
-  on('#start', 'click', () => {
-    unlockAudio(); setSound(save.settings.sound); setMusic(save.settings.music !== false);
-    if (!save.prologueDone) go('prologue');
-    else if (!save.charDone) go('character', { first: true });
-    else go('lobby');
-  });
+  if (!save.prologueDone) go('prologue');
+  else if (!save.charDone) go('character', { first: true });
+  else go('lobby');
 };
 
 // ---------- prologue ----------
@@ -331,8 +339,8 @@ screens.character = async ({ first } = {}) => {
   // A finger turns the fighter around.
   let from = null, yaw = Math.PI;
   const turn = $('#turn');
-  turn.addEventListener('pointerdown', (e) => { from = [e.clientX, yaw]; nick.blur(); try { turn.setPointerCapture(e.pointerId); } catch (x) {} });
-  turn.addEventListener('pointermove', (e) => { if (!from || !show.fighter) return; yaw = from[1] + (e.clientX - from[0]) * 0.012; show.fighter.face(yaw, true); });
+  turn.addEventListener('pointerdown', (e) => { from = [pointer(e)[0], yaw]; nick.blur(); try { turn.setPointerCapture(e.pointerId); } catch (x) {} });
+  turn.addEventListener('pointermove', (e) => { if (!from || !show.fighter) return; yaw = from[1] + (pointer(e)[0] - from[0]) * 0.012; show.fighter.face(yaw, true); });
   for (const n of ['pointerup', 'pointercancel']) turn.addEventListener(n, () => { from = null; });
   const preview = async () => {
     const glove = GLOVES.find((g) => g.id === save.glove) || GLOVES[0];
@@ -365,7 +373,7 @@ screens.lobby = async () => {
         <div class="card acc grow pressable" id="daily" style="height:68px;padding:8px 12px"><div class="row"><span class="lbl muted">${T('hud.tasks.title').split(' ')[0]}</span>${dailyReady() ? '<span class="pill ml-auto">!</span>' : ''}</div>
           <div class="body b6" style="margin-top:4px">${done}/${DAILY.length}</div><div class="bar" style="margin-top:8px"><i style="width:${(done / DAILY.length) * 100}%"></i></div></div>
         <div class="card acc grow pressable" id="pass" style="height:68px;padding:8px 12px"><div class="row"><span class="lbl muted">${T('pass.screen.title')}</span></div>
-          <div class="body b6" style="margin-top:4px">${T('pass.menu', tier, PASS_TIERS)}</div><div class="bar" style="margin-top:8px"><i style="width:${(save.pass.points % PASS_POINTS_PER_TIER)}%;background:var(--reward)"></i></div></div>
+          <div class="body b6" style="margin-top:4px">${T('pass.menu', tier, PASS_TIERS)}</div><div class="bar" style="margin-top:8px"><i style="width:${Math.round((tier / PASS_TIERS) * 100)}%;background:var(--reward)"></i></div></div>
       </div>
       ${storyStrip()}
     </div>
@@ -549,7 +557,7 @@ screens.brief = ({ level }) => {
   const diff = DIFF[Math.min(3, di)];
   const boosterNote = gunOn ? T('brief.booster.on') : save.gunCharges > 0 ? T('brief.booster.off')
     : save.gold >= GUN_PRICE ? T('brief.booster.buy', GUN_PRICE) : T('brief.booster.poor', GUN_PRICE);
-  const hpEst = Math.round(L.hp * L.diff);
+  const hpEst = rivalHealth(L, save);
   const crumb = T('brief.subtitle', T('league.' + L.league), L.stage, LEVELS_PER_LEAGUE);
   const kind = L.type === 'champion' ? T('game.rival.champion') : L.type === 'mini_boss' ? T('game.rival.mini_boss') : crowd ? T('brief.waves') : T('brief.opponent');
   const title = crowd ? T('brief.rule.crowd.title').replace(/^[^:]*: /, '') : L.rivalName;
@@ -563,6 +571,8 @@ screens.brief = ({ level }) => {
       <div class="lbl red">${kind}</div>
       <div class="h1 br-name ${crowd || title.length > 15 ? 'long' : ''}">${esc(title)}</div>
       <div class="lbl muted" style="font-size:12px">${crumb}</div>
+      ${nightOf(L) ? `<div class="night row gap8">${ic({ gold: 'coin', card: 'album', gem: 'gem' }[L.surprise], 'l')}<span><span class="body b6">${T('level.night.' + L.surprise)}</span>${crowd ? '' : `<span class="small">${T('level.night.' + L.surprise + '.body', SURPRISE_GEMS)}</span>`}</span></div>`
+        : MOOD_GOLD[L.mood] > 1 ? `<div class="small gold">${T('level.hard.reward', String(MOOD_GOLD[L.mood]).replace('.', ','))}</div>` : ''}
       <div class="br-stats">
         <div><span class="small">${T('brief.difficulty.label')}</span><span class="diff ${diff}">${T('brief.difficulty.' + diff)}</span></div>
         ${crowd ? '' : `<div><span class="small">${T('brief.duel.health')}</span><span class="num">${hpEst}</span></div>`}
@@ -572,12 +582,10 @@ screens.brief = ({ level }) => {
         <div class="small"><b>${T('brief.coach.mark')}</b> \u201c${T('brief.coach.' + coach)}\u201d</div></div>
     </div>
     <div class="abs col br-right">
-      ${nightOf(L) ? `<div class="night row gap10">${ic({ gold: 'coin', card: 'album', gem: 'gem' }[L.surprise], 'l')}<span><span class="body b6">${T('level.night.' + L.surprise)}</span>${crowd ? '' : `<span class="small">${T('level.night.' + L.surprise + '.body', SURPRISE_GEMS)}</span>`}</span></div>`
-        : MOOD_GOLD[L.mood] > 1 ? `<div class="small gold">${T('level.hard.reward', String(MOOD_GOLD[L.mood]).replace('.', ','))}</div>` : ''}
       ${waves}
       ${crowd ? `<button class="boost pressable ${gunOn ? 'on' : ''}" id="boost"><span class="disc">${ic('gun')}<span class="cnt">${save.gunCharges}</span></span>
         <span class="col"><span class="body b6">${T('brief.booster.title')}</span><span class="small">${boosterNote}</span></span><span class="tick">${gunOn ? '\u2713' : ''}</span></button>` : ''}
-      <div class="row gap8">${slot(glove, T('brief.slot.glove', gearLv(glove.id)), T('loadout.glove.' + glove.id + '.name'))}${crowd ? slot(weapon, T('brief.slot.gun', gearLv(weapon.id)), T('loadout.weapon.' + weapon.id + '.name')) : slot(weapon, T('brief.slot.gun.ring'), '', true)}</div>
+      <div class="row gap8">${slot(glove, T('gear.level.short', gearLv(glove.id)), T('loadout.glove.' + glove.id + '.name'))}${crowd ? slot(weapon, T('gear.level.short', gearLv(weapon.id)), T('loadout.weapon.' + weapon.id + '.name')) : slot(weapon, T('brief.slot.gun.ring'), '', true)}</div>
       <button class="btn big" id="go"><span class="num">${T('brief.fight')}</span><span class="lbl row gap4" style="color:#fff">${ic('bolt')}1</span></button>
     </div>`);
   showFoes(L);
@@ -627,21 +635,17 @@ screens.fight = async ({ level, prologue, gunTaken }) => {
 class Hud {
   constructor(prologue) {
     this.prologue = prologue;
+    const side = (me) => `<div class="hp ${me ? 'me' : 'foe'}" ${me ? '' : 'id="rwrap"'}>
+        <div class="hp-face"><img id="${me ? 'pface' : 'rface'}" alt=""></div>
+        <div class="hp-body"><div class="hp-name"><span id="${me ? 'pname' : 'rname'}"></span></div>
+          <div class="hp-bar" id="${me ? 'pbar' : 'rbar'}"><b id="${me ? 'pb2' : 'rb2'}"></b><i id="${me ? 'pb' : 'rb'}"></i><span class="tab" id="${me ? 'php' : 'rhp'}"></span></div>
+          <div class="hp-sub">${me ? `<span class="row gap4">${ic('ammo')}<span id="ammo" class="tab"></span></span><span class="teal" id="shield"></span>` : '<span id="wave"></span>'}</div></div>
+        ${me ? '<div id="pdmg" class="abs"></div>' : ''}</div>`;
     mount(`<div id="hud" class="abs" style="inset:0">
-      <div class="abs" style="left:24px;top:12px;width:300px">
-        <div class="row gap8"><span class="pill you">${T('proto.you')}</span><span class="lbl orange" id="pname"></span><span class="num ml-auto tab" id="php" style="font-size:18px"></span></div>
-        <div class="hud-bar big" id="pbar" style="margin-top:5px"><b id="pb2" style="width:100%"></b><i id="pb" style="width:100%;background:var(--player)"></i></div>
-        <div id="pdmg" class="abs" style="left:100%;top:18px;width:0;height:0"></div>
-        <div class="row gap8" style="margin-top:6px"><span class="row gap4 small" style="color:var(--text)">${ic('ammo')}<span id="ammo" class="tab"></span></span><span class="small teal" id="shield"></span></div>
-      </div>
-      <div class="abs" style="right:24px;top:14px;width:260px" id="rwrap">
-        <img class="hudface" id="rface" alt="" style="display:none"><div class="row gap8"><span class="small tab" id="rhp"></span><span class="lbl red ml-auto" id="rname" style="text-align:right"></span></div>
-        <div class="hud-bar mirror" id="rbar" style="margin-top:5px"><b id="rb2" style="width:100%;right:0;left:auto"></b><i id="rb" style="width:100%;background:var(--enemy);right:0;left:auto"></i></div>
-        <div class="small" id="wave" style="margin-top:6px;text-align:right"></div>
-      </div>
-      <div class="abs" style="left:50%;top:86px;transform:translateX(-50%);text-align:center;white-space:nowrap;text-shadow:0 1px 6px #000"><div class="lbl gold" id="lb"></div></div>
-      <button class="iconbtn abs" id="pause" style="left:50%;top:40px;margin-left:-19px;width:38px">${prologue ? '<span class="lbl" style="font-size:11px">' + T('fight.cinematic.skip') + '</span>' : '||'}</button>
       <div class="abs" id="touch" style="inset:0"></div>
+      ${side(true)}${side(false)}
+      <div class="abs hp-last"><div class="lbl gold" id="lb"></div></div>
+      <button class="hp-pause ${prologue ? 'skip' : ''}" id="pause" aria-label="${T('proto.pause')}">${prologue ? '<span class="lbl" style="font-size:11px">' + T('fight.cinematic.skip') + '</span>' : '<i></i><i></i>'}</button>
       <div class="joy" id="joy" style="display:none"><i></i></div>
       <div id="btns"></div>
     </div>
@@ -649,7 +653,7 @@ class Hud {
     this.fx = document.createElement('div'); this.fx.className = 'abs'; this.fx.style.cssText = 'inset:0;pointer-events:none;overflow:hidden';
     ui.appendChild(this.fx);
     this.els = {};
-    for (const id of ['pbar', 'pdmg', 'rbar', 'pname', 'php', 'pb', 'pb2', 'ammo', 'shield', 'rhp', 'rname', 'rb', 'rb2', 'wave', 'lb', 'vig', 'rwrap']) this.els[id] = document.getElementById(id);
+    for (const id of ['pbar', 'pdmg', 'rbar', 'pname', 'php', 'pb', 'pb2', 'ammo', 'shield', 'rhp', 'rname', 'rface', 'rb', 'rb2', 'wave', 'lb', 'vig', 'rwrap']) this.els[id] = document.getElementById(id);
     this.v = new THREE.Vector3();
     this.held = { attack: false };
     this.cds = {};
@@ -658,7 +662,8 @@ class Hud {
     this.f = f;
     this.buttons();
     this.controls();
-    document.getElementById('pause').addEventListener('click', () => this.pause());
+    // On touch, not on click: a tap right after a punch would be taken for a double tap and dropped.
+    document.getElementById('pause').addEventListener('pointerup', (e) => { e.preventDefault(); this.pause(); });
   }
   buttons() {
     const left = save.settings.stick !== 'right';
@@ -683,7 +688,7 @@ class Hud {
     const touch = document.getElementById('touch'), joy = document.getElementById('joy'), knob = joy.firstChild;
     const left = save.settings.stick !== 'right';
     let id = null, ox = 0, oy = 0;
-    const toStage = (e) => [(e.clientX - S.ox) / S.s, (e.clientY - S.oy) / S.s];
+    const toStage = (e) => pointer(e).map((v) => v / S.s);
     touch.addEventListener('pointerdown', (e) => {
       const [x, y] = toStage(e);
       if (id !== null) return;
@@ -754,7 +759,7 @@ class Hud {
       this.fx.appendChild(el);
     }
     this.els.pname.textContent = I.prologue ? '' : save.nick;
-    if (I.face && I.type !== 'crowd') { const i = document.getElementById('rface'); i.src = I.face; i.style.display = ''; }
+    document.getElementById('pface').src = facePicture(f.player.f);
   }
   // The face-off is over, the ring is in view.
   onRing() {
@@ -827,9 +832,15 @@ class Hud {
   }
   hud(f) {
     const P = f.player, e = this.els;
+    const over = f.state === 'ko' || f.state === 'won' || f.state === 'lost' || f.state === 'done' || f.state === 'revive';
+    if (over !== this.over) { this.over = over; document.getElementById('hud').classList.toggle('over', over); }
+    // The face on the right is the rival's, in a crowd the one the player is facing.
+    const facing = f.info.type === 'crowd' || f.info.prologue ? (f.nearestEnemy(P, 99) || {}).look : f.info.rivalLook;
+    if (facing && facing !== this.facing) { this.facing = facing; e.rface.src = `./img/rivals/face/${facing}.webp`; }
+    else if (!facing && !this.facing && f.info.face) { this.facing = 'own'; e.rface.src = f.info.face; }
     if (this.held.attack) f.input.attack = true;
     e.pb.style.width = Math.max(0, (P.hp / P.max) * 100) + '%'; e.pb2.style.width = e.pb.style.width;
-    e.php.textContent = Math.max(0, Math.ceil(P.hp)) + ' / ' + P.max;
+    e.php.textContent = Math.min(P.max, Math.max(0, Math.ceil(P.hp))) + ' / ' + P.max;
     e.ammo.textContent = T('hud.ammo', Math.floor(f.ammo), f.ammoMax);
     e.ammo.parentElement.style.display = f.ammoMax > 0 ? '' : 'none';
     e.shield.textContent = f.mods.shield ? T('hud.shield', f.mods.shield) : '';
@@ -838,7 +849,7 @@ class Hud {
       const alive = f.enemies.filter((x) => !x.dead).length + f.pending.length;
       e.wave.textContent = T('hud.wave', f.waveIndex + 1, f.waves.length, alive);
       if (R && !R.dead) { e.rname.textContent = f.info.bossName || ''; e.rb.style.width = (R.hp / R.max) * 100 + '%'; e.rhp.textContent = Math.ceil(R.hp); e.rwrap.style.opacity = 1; }
-      else { e.rname.textContent = T('brief.waves'); e.rb.style.width = (alive / Math.max(1, f.waveTotal)) * 100 + '%'; e.rhp.textContent = ''; }
+      else { e.rname.textContent = T('brief.waves'); e.rb.style.width = e.rb2.style.width = Math.min(1, alive / Math.max(1, f.waveTotal)) * 100 + '%'; e.rhp.textContent = alive; }
     } else if (R) {
       e.rname.textContent = f.info.rivalName; e.rb.style.width = Math.max(0, (R.hp / R.max) * 100) + '%'; e.rb2.style.width = e.rb.style.width;
       e.rhp.textContent = Math.max(0, Math.ceil(R.hp)) + ' / ' + R.max;
@@ -933,10 +944,10 @@ screens.result = async ({ level, r, gold, gems, xp, card, cards = 1, first, nigh
   let doubled = false;
   const render = () => {
     mount(`
-      <div class="abs result" style="right:32px;top:20px;width:346px">
+      <div class="abs result" style="right:32px;top:14px;width:346px">
         <div class="lbl ${night ? 'gold' : 'red'}">${night ? T('level.night.' + night) : T('result.kicker.win', T('league.' + L.league))} \u00b7 ${T('brief.title', level)}</div>
         <div class="row gap12" style="margin-top:8px"><div class="h1">${T('result.title.knockout')}</div><span style="margin-top:6px">${starsHtml(r.stars, 3, 22)}</span></div>
-        <div class="row gap8" style="margin-top:14px">
+        <div class="row gap8" style="margin-top:10px">
           ${[[T('result.stat.damage'), fmt(r.dmg)], [T('gym.stat.accuracy'), '%' + r.acc], [T('proto.combo'), r.maxCombo + 'x']].map(([k, v]) => `<div class="tile grow"><div class="lbl muted" style="font-size:11px">${k}</div><div class="num" style="margin-top:4px">${v}</div></div>`).join('')}
         </div>
         <div class="row gap8" style="margin-top:8px">
@@ -944,8 +955,8 @@ screens.result = async ({ level, r, gold, gems, xp, card, cards = 1, first, nigh
           <div class="tile grow"><div class="row gap6 teal"><span class="lbl" style="font-size:11px">${T('proto.xp')}</span></div><div class="num" style="margin-top:4px">+${xp}</div></div>
           <div class="tile grow"><div class="row gap6" style="color:var(--gem)">${card ? ic('album') : ic('gem')}<span class="lbl" style="font-size:11px">${card ? T('proto.card') : T('result.reward.gems')}</span></div><div class="num" style="margin-top:4px">${card ? '+' + cards : '+' + gems}</div></div>
         </div>
-        ${card ? `<div class="small" style="margin-top:6px">${T('album.grant.cards', cards)} \u00b7 ${T('album.card.' + card + '.name')}${gems ? ' \u00b7 +' + gems + ' ' + T('result.reward.gems') : ''}</div>` : ''}
-        <button class="btn reward ${doubled ? 'dis' : ''}" id="dbl" style="margin-top:12px">${doubled
+        ${card ? `<div class="small" style="margin-top:4px;line-height:14px">${T('album.grant.cards', cards)} \u00b7 ${T('album.card.' + card + '.name')}${gems ? ' \u00b7 +' + gems + ' ' + T('result.reward.gems') : ''}</div>` : ''}
+        <button class="btn reward ${doubled ? 'dis' : ''}" id="dbl" style="margin-top:8px">${doubled
           ? `<span class="num">${T('proto.double.done')}</span>${ic('coin')}`
           : `<span class="col" style="align-items:flex-start"><span class="num" style="font-size:22px">${T('proto.double.title')}</span><span class="small" style="color:#000;opacity:.8">${T('proto.double', fmt(gold))}</span></span><span class="adtag">\u25b6 ${T('proto.double.ad')}</span>`}</button>
         <div class="row gap8" style="margin-top:8px">

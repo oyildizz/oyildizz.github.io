@@ -1,7 +1,7 @@
 // Game data for the Punchload web prototype. Mirrors the Unity V1 rules in a simplified form.
 export let STR = {};
 export async function loadStrings() {
-  try { STR = await (await fetch('./strings.json?v=15')).json(); } catch (e) { STR = {}; }
+  try { STR = await (await fetch('./strings.json?v=16')).json(); } catch (e) { STR = {}; }
 }
 export function T(key, ...args) {
   let s = STR[key];
@@ -120,6 +120,23 @@ function crowdWaves(L, stage) {
     { normal: 3 + extra, fast: 1 + Math.min(L, 2), armored: 0 },
     { normal: 2 + extra, fast: 1, armored: 1 + Math.min(L, 2) },
   ];
+}
+
+// Average punch of the player (the four of a chain), with the worn glove.
+export function punchPower(save, glove) {
+  const g = glove || GLOVES.find((x) => x.id === save.glove) || GLOVES[0];
+  return (1 + save.stats.power * 0.04 + (save.level - 1) * 0.01) * g.dmg;
+}
+// Only the gym (stamina) makes the player's health grow.
+export const playerHealth = (stamina) => Math.round(TUNE.playerHp + stamina * 6);
+// A named rival's health. It grows with the levels, and a player who is far stronger than the level still has to
+// land about this many punches: every upgrade shortens the fight, but nobody falls in two seconds.
+const LAST = { duel: 14, mini_boss: 30, champion: 42 };
+export function rivalHealth(L, save) {
+  const base = L.hp * L.diff, chain = TUNE.punch.reduce((a, p) => a + p.dmg, 0) / TUNE.punch.length;
+  const speed = (GLOVES.find((x) => x.id === save.glove) || GLOVES[0]).speed;
+  const full = (LAST[L.type] || LAST.duel) * chain * punchPower(save) * speed;
+  return Math.round(full > base ? Math.pow(base, 0.2) * Math.pow(full, 0.8) : base);
 }
 
 export const RULE_KEY = { duel: 'duel', crowd: 'crowd', mini_boss: 'mini_boss', champion: 'champion' };

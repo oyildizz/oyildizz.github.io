@@ -3,6 +3,7 @@ import { GLTFLoader } from '../lib/addons/loaders/GLTFLoader.js';
 import { OBJLoader } from '../lib/addons/loaders/OBJLoader.js';
 import * as SkeletonUtils from '../lib/addons/utils/SkeletonUtils.js';
 import { CLIP_TIMES, PAL } from './data.js';
+import { aspect, turn, viewW, viewH } from './stage.js';
 
 export { THREE };
 
@@ -18,10 +19,10 @@ renderer.setClearColor(0x000000, 0);
 let pixelCap = 2;
 export function setQuality(low) { pixelCap = low ? 1.25 : 2; resize(); }
 export function resize() {
-  const w = window.innerWidth, h = window.innerHeight;
+  const w = viewW(), h = viewH();
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, pixelCap));
   renderer.setSize(w, h, false);
-  canvas.style.width = w + 'px'; canvas.style.height = h + 'px';
+  canvas.style.width = w + 'px'; canvas.style.height = h + 'px'; canvas.style.transform = turn(h);
   if (view.camera) { view.camera.aspect = w / h; view.camera.updateProjectionMatrix(); }
 }
 
@@ -74,6 +75,7 @@ export const clips = {};
 // ---------- worn gear ----------
 // Every glove and gun of the gear screen as a model (models/gear), so what is picked there is what the fighter wears.
 // Hand models: +y runs to the knuckles, the fingers curl to +z, the thumb is on +x. Guns: +x is the muzzle, +y is up.
+const tmpV = new THREE.Vector3();
 const gearModels = new Map();
 let gearEnv = null;
 function studio() {
@@ -84,7 +86,29 @@ function studio() {
   const pm = new THREE.PMREMGenerator(renderer); gearEnv = pm.fromScene(s, 0.04).texture; pm.dispose();
   return gearEnv;
 }
+// The claws sit on a wrapped fist: the plate lies on the back of the hand instead of standing off a thick boxing glove.
+async function clawHand() {
+  const [claw, fist] = await Promise.all([loadGLB('./models/gear/TigerClaw.glb'), loadGLB('./models/gear/Fist.glb')]);
+  const hand = new THREE.Group(), top = new THREE.Group();
+  hand.add(fist.scene.clone(true), top);
+  claw.scene.updateMatrixWorld(true);
+  claw.scene.traverse((m) => {
+    if (!m.isMesh || m.material.metalness < 0.5) return;
+    const p = m.geometry.attributes.position, ix = m.geometry.index, n = ix ? ix.count : p.count, keep = [];
+    // plate, rivets and blades are the metal above the wrist
+    for (let i = 0; i < n; i += 3) {
+      const tri = [0, 1, 2].map((k) => (ix ? ix.getX(i + k) : i + k));
+      if (tri.every((k) => tmpV.fromBufferAttribute(p, k).applyMatrix4(m.matrixWorld).y > 0.2)) keep.push(...tri);
+    }
+    if (!keep.length) return;
+    const g = m.geometry.clone(); g.setIndex(keep);
+    const part = new THREE.Mesh(g, m.material); part.applyMatrix4(m.matrixWorld); top.add(part);
+  });
+  top.scale.setScalar(0.8); top.position.set(0.04, 0, 0.32);
+  return hand;
+}
 export function loadGear(icon) {
+  if (icon === 'TigerClaw' && !gearModels.has(icon)) gearModels.set(icon, clawHand().then((o) => { gearModels.set(icon, o); return o; }));
   if (!gearModels.has(icon)) gearModels.set(icon, loadGLB(`./models/gear/${icon}.glb`).then((g) => { gearModels.set(icon, g.scene); return g.scene; }));
   return Promise.resolve(gearModels.get(icon));
 }
@@ -175,7 +199,42 @@ export function paintBody(body, colors) {
 }
 
 // ---------- fighter ----------
-const tmpV = new THREE.Vector3();
+// All bodies share one skeleton and stand with the arms out when at rest, so one pattern fits everyone.
+// The cloth is the body's surface pushed out a little; the pattern below is cut in the shader from the place at rest.
+const PATTERN = {
+  // x: how far inside the edge (metres), y: how far inside the belt
+  robe: `vec2 pattern(vec3 p) {
+    float ax = abs(p.x), a = min(0.6 - ax, p.y - 0.68);
+    if (ax < 0.17) a = min(a, 1.485 - p.y);
+    if (p.z > -0.01 && p.y > 1.0 && ax < 0.17) a = min(a, ax - (p.y - 1.04) * 0.2);
+    return vec2(a, ax < 0.3 ? 0.022 - abs(p.y - 1.0) : -1.0);
+  }`,
+  band: 'vec2 pattern(vec3 p) { return vec2(min(0.3 - abs(p.x), 0.034 - abs(p.y - 0.985)), -1.0); }',
+};
+const cloths = new Map();
+function clothOf(body, kind) {
+  const key = body.uuid + kind;
+  if (cloths.has(key)) return cloths.get(key);
+  const P = body.attributes.position, N = body.attributes.normal, n = P.count, sum = new Map(), ids = new Array(n);
+  // One normal for every place, so the cloth does not tear where the picture's pieces meet.
+  for (let i = 0; i < n; i++) {
+    const k = ids[i] = `${Math.round(P.getX(i) * 2000)},${Math.round(P.getY(i) * 2000)},${Math.round(P.getZ(i) * 2000)}`;
+    const v = sum.get(k) || new THREE.Vector3(); v.x += N.getX(i); v.y += N.getY(i); v.z += N.getZ(i); sum.set(k, v);
+  }
+  for (const v of sum.values()) v.normalize();
+  const pos = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    const y = P.getY(i), v = sum.get(ids[i]);
+    const off = kind === 'band' ? 0.01 : 0.02 + Math.max(0, 0.95 - y) * 0.1;
+    pos[i * 3] = P.getX(i) + v.x * off; pos[i * 3 + 1] = y + v.y * off * 0.5; pos[i * 3 + 2] = P.getZ(i) + v.z * off;
+  }
+  const g = new THREE.BufferGeometry();
+  for (const k of ['normal', 'skinIndex', 'skinWeight']) g.setAttribute(k, body.attributes[k]);
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('rest', P);
+  g.setIndex(body.index);
+  cloths.set(key, g);
+  return g;
+}
 export class Fighter {
   constructor(gltf, opts = {}) {
     this.opts = opts;
@@ -204,7 +263,7 @@ export class Fighter {
     this.gloves = []; this.gearMats = [];
     const icon = opts.gear || 'BoxingGlove';
     const tint = opts.glove != null && (icon === 'BoxingGlove' || opts.gearTint) ? opts.glove : null;
-    this.handScale = icon === 'BoxingGlove' ? 0.2 : icon === 'BrassKnuckles' ? 0.2 : 0.18;
+    this.handScale = icon === 'BoxingGlove' ? 0.2 : icon === 'ChainWrap' ? 0.18 : 0.2;
     for (const side of ['L', 'R']) {
       const g = this.wear(icon, side, tint, this.handScale);
       if (g) this.gloves.push(g);
@@ -340,36 +399,31 @@ export class Fighter {
     const g = this.gloves[side === 'L' ? 0 : 1];
     return g ? g.getWorldPosition(out) : this.root.getWorldPosition(out).setY(1.3);
   }
+  // The robe and the waistband of a season set are cut from the body's own surface and worn a little outside it,
+  // so they bend with the hips and shoulders and nothing pokes through.
   dress(opts) {
-    const hips = this.bones['DEF-hips'];
-    if (!hips) return;
-    this.body.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(this.body);
-    const H = Math.max(1, box.max.y - box.min.y);
-    const hp = hips.getWorldPosition(new THREE.Vector3());
-    const holder = new THREE.Group();
-    const q = hips.getWorldQuaternion(new THREE.Quaternion()).invert();
-    const ws = hips.getWorldScale(new THREE.Vector3());
-    holder.quaternion.copy(q); holder.scale.set(1 / (ws.x || 1), 1 / (ws.y || 1), 1 / (ws.z || 1));
-    hips.add(holder);
-    const mat = (c, rough = 0.8) => { const m = new THREE.MeshStandardMaterial({ color: c, roughness: rough, metalness: 0.05, side: THREE.DoubleSide }); this.setMats.push(m); return m; };
+    let skin = null;
+    this.body.traverse((o) => { if (o.isSkinnedMesh && !skin) skin = o; });
+    if (!skin) return;
+    const add = (kind, color, trim) => {
+      const m = new THREE.MeshStandardMaterial({ color, roughness: 0.62, metalness: 0, side: THREE.DoubleSide, envMap: studio(), envMapIntensity: 0.25 });
+      const edge = { value: new THREE.Color(trim) };
+      m.onBeforeCompile = (sh) => {
+        sh.uniforms.edge = edge;
+        sh.vertexShader = 'attribute vec3 rest;varying vec3 vRest;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvRest = rest;');
+        sh.fragmentShader = `uniform vec3 edge;varying vec3 vRest;\n${PATTERN[kind]}\n` + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\nvec2 cut = pattern(vRest);\nif (cut.x < 0.0) discard;\nif (cut.x < 0.014 || cut.y > 0.0) diffuseColor.rgb = edge;');
+      };
+      m.customProgramCacheKey = () => 'cloth-' + kind;
+      this.setMats.push(m);
+      const cloth = new THREE.SkinnedMesh(clothOf(skin.geometry, kind), m);
+      cloth.frustumCulled = false; cloth.bind(skin.skeleton, skin.bindMatrix);
+      cloth.position.copy(skin.position); cloth.quaternion.copy(skin.quaternion); cloth.scale.copy(skin.scale);
+      skin.parent.add(cloth);
+      return cloth;
+    };
     const trim = opts.trim != null ? opts.trim : 0xE8B04B;
-    if (opts.band != null) {
-      const band = new THREE.Mesh(new THREE.CylinderGeometry(H * 0.098, H * 0.1, H * 0.034, 24, 1, true), mat(opts.band, 0.6));
-      band.position.y = -H * 0.012; band.scale.z = 0.78; holder.add(band); this.band = band;
-    }
-    if (opts.robe != null) {
-      const robe = new THREE.Group();
-      const shell = new THREE.Mesh(new THREE.CylinderGeometry(H * 0.098, H * 0.135, H * 0.5, 28, 1, true), mat(opts.robe));
-      shell.position.y = H * 0.05; shell.scale.z = 0.74; shell.castShadow = true; robe.add(shell);
-      const collar = new THREE.Mesh(new THREE.TorusGeometry(H * 0.085, H * 0.014, 8, 28), mat(trim, 0.5));
-      collar.rotation.x = Math.PI / 2; collar.position.y = H * 0.3; collar.scale.y = 0.74; robe.add(collar);
-      const sash = new THREE.Mesh(new THREE.TorusGeometry(H * 0.108, H * 0.012, 8, 28), mat(trim, 0.5));
-      sash.rotation.x = Math.PI / 2; sash.position.y = H * 0.01; sash.scale.y = 0.76; robe.add(sash);
-      const strip = new THREE.Mesh(new THREE.BoxGeometry(H * 0.03, H * 0.5, H * 0.008), mat(trim, 0.5));
-      strip.position.set(0, H * 0.05, H * 0.087); strip.rotation.x = -0.07; robe.add(strip);
-      holder.add(robe); this.robe = robe; robe.visible = !!opts.robeOn;
-    }
+    if (opts.band != null) this.band = add('band', opts.band, trim);
+    if (opts.robe != null) { this.robe = add('robe', opts.robe, trim); this.robe.visible = !!opts.robeOn; }
   }
   setRobe(on) { if (this.robe) this.robe.visible = on; }
   dispose() { for (const m of this.setMats) m.dispose(); this.mixer.stopAllAction(); this.root.removeFromParent(); for (const m of this.mats) m.dispose(); for (const m of this.gearMats) m.dispose(); }
@@ -390,7 +444,7 @@ export async function makeFighter(name, opts = {}) {
 export class Showcase {
   constructor() {
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 50);
+    this.camera = new THREE.PerspectiveCamera(40, aspect(), 0.1, 50);
     const s = this.scene;
     s.add(new THREE.HemisphereLight(0xdfe3ff, 0x1a0a0a, 0.55));
     const key = new THREE.SpotLight(0xffffff, 60, 14, Math.PI / 5, 0.6, 1.6);
@@ -415,31 +469,33 @@ export class Showcase {
     this.group = made; this.fighter = made[0];
     made.forEach((f, i) => {
       const side = i === 0 ? 0 : i === 1 ? 1 : -1;
-      f.root.position.set(side * 0.62, 0, side ? 0.9 : 0);
+      f.root.position.set(side * 0.5, 0, side ? 0.9 : 0);
       this.scene.add(f.root);
       f.face(Math.PI - side * 0.22, true);
       f.setBase('Mx_Idle', 1); f.update(i * 0.7);
     });
     return this.fighter;
   }
-  framing(kind) {
+  // `at`: where the fighter stands across the picture (0 left, 1 right), whatever the screen's shape.
+  framing(kind, at = null) {
     this.frame = kind;
     // World x is mirrored (screen right is -x when looking down +z), so a look point at -x puts the fighter on the left.
     const F = {
-      lobby: { pos: [-0.95, 1.32, -2.85], look: [-0.95, 1.22, 0] },
+      lobby: { pos: [-0.9, 1.0, -3.45], look: [-0.9, 0.86, 0] },
       result: { pos: [-1.12, 1.42, -3.45], look: [-1.12, 1.24, 0] },
-      brief: { pos: [0.1, 1.28, -3.0], look: [0.1, 1.17, 0] },
-      crowd: { pos: [0.16, 1.35, -3.5], look: [0.16, 1.15, 0] },
+      brief: { pos: [0, 1.22, -3.15], look: [0, 1.06, 0] },
+      crowd: { pos: [0, 1.32, -3.9], look: [0, 1.04, 0] },
       look: { pos: [-0.98, 1.3, -3.05], look: [-0.98, 1.1, 0] },
       center: { pos: [0, 1.3, -3.4], look: [0, 1.05, 0] },
       pass: { pos: [-1.77, 1.5, -3.3], look: [-1.77, 1.4, 0] },
       right: { pos: [0.9, 1.3, -2.9], look: [0.9, 1.15, 0] },
     }[kind] || { pos: [-0.95, 1.32, -2.85], look: [-0.95, 1.22, 0] };
     this.camPos.fromArray(F.pos); this.look.fromArray(F.look);
+    if (at != null) this.camPos.x = this.look.x = (at - 0.5) * 2 * Math.tan(Math.PI / 9) * aspect() * -F.pos[2];
   }
   activate() {
     view.scene = this.scene; view.camera = this.camera; view.visible = true;
-    this.camera.aspect = window.innerWidth / window.innerHeight; this.camera.updateProjectionMatrix();
+    this.camera.aspect = aspect(); this.camera.updateProjectionMatrix();
     renderer.setClearColor(0x000000, 0);
     view.update = (dt) => this.update(dt);
   }
@@ -476,20 +532,20 @@ export class FaceOff {
   enter(player, foes) {
     this.all = [player, ...foes]; this.t = 0;
     this.home = this.all.map((f) => f.root.parent);
-    const w = Math.min(0.95, 0.4 * (window.innerWidth / window.innerHeight)); // half of the picture's width, less on a narrow screen
-    const at = [[w, 0, 0.42], [-w, 0, -0.42], [-w + 0.62, 0.85, -0.5], [-w - 0.62, 0.8, -0.3]];
+    const w = Math.min(foes.length > 1 ? 1.05 : 0.95, 0.44 * aspect()); // half of the picture's width, less on a narrow screen
+    const at = [[w, 0, 0.42], [-w, 0, -0.42], [-w + 0.4, 0.85, -0.5], [-w - 0.62, 0.8, -0.3]];
     this.all.forEach((f, i) => {
       this.scene.add(f.root);
       f.root.position.set(at[i][0], 0, at[i][1]); f.face(Math.PI + at[i][2], true); f.update(0.01);
     });
     this.base = this.all.map((f) => f.root.position.x);
     view.scene = this.scene; view.camera = this.camera; view.visible = true;
-    this.camera.aspect = window.innerWidth / window.innerHeight; this.camera.updateProjectionMatrix();
+    this.camera.aspect = aspect(); this.camera.updateProjectionMatrix();
     renderer.setClearColor(0x000000, 0);
   }
   update(dt) {
     this.t += dt;
-    const k = Math.min(1, this.t / 0.35), out = Math.pow(1 - k, 3) * 1.6;
+    const k = Math.min(1, this.t / 0.35), out = Math.pow(1 - k, 3) * 0.5;
     this.camera.position.set(0, 1.42, -4.7 + Math.min(1, this.t / 2.4) * 0.3);
     this.camera.lookAt(0, 1.36, 0);
     this.all.forEach((f, i) => { f.root.position.x = this.base[i] + (i ? -out : out); f.update(dt); });
@@ -506,12 +562,36 @@ export async function loadRingAssets() {
 
 function firstGeo(obj) { let g = null; obj.traverse((o) => { if (o.isMesh && !g) g = o.geometry; }); return g; }
 
+// A corner post or rope right in front of the camera melts away instead of covering the fight.
+function nearFade(mat) {
+  mat.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+      if ((length(vViewPosition) - 3.0) / 1.2 < fract(52.98 * fract(dot(gl_FragCoord.xy, vec2(0.0671, 0.00584))))) discard;`);
+  };
+}
+// A small picture of a fighter's face for the fight's health bar.
+export function facePicture(fighter, size = 128) {
+  const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(20, aspect(), 0.1, 20), home = fighter.root.parent, at = fighter.root.position.clone(), yaw = fighter.root.rotation.y;
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x40302c, 1.6));
+  const l = new THREE.DirectionalLight(0xffffff, 2.4); l.position.set(-1, 2.5, 3); scene.add(l);
+  fighter.root.position.set(0, 0, 0); fighter.root.rotation.y = 0; scene.add(fighter.root); fighter.root.updateMatrixWorld(true);
+  const head = fighter.bones['DEF-head'] ? fighter.bones['DEF-head'].getWorldPosition(new THREE.Vector3()) : new THREE.Vector3(0, 1.6, 0);
+  const hands = fighter.gloves.filter((g) => g.visible); hands.forEach((g) => (g.visible = false));
+  cam.position.set(head.x + 0.18, head.y + 0.08, head.z + 1.15); cam.lookAt(head.x, head.y + 0.07, head.z);
+  renderer.setClearColor(0x000000, 0); renderer.render(scene, cam);
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  const h = canvas.height, w = canvas.width; c.getContext('2d').drawImage(canvas, (w - h) / 2, 0, h, h, 0, 0, size, size);
+  hands.forEach((g) => (g.visible = true));
+  fighter.root.position.copy(at); fighter.root.rotation.y = yaw; if (home) home.add(fighter.root); else fighter.root.removeFromParent();
+  return c.toDataURL();
+}
+
 export class Ring {
   constructor() {
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x07070A);
     this.scene.fog = new THREE.Fog(0x07070A, 22, 48);
-    this.camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 120);
+    this.camera = new THREE.PerspectiveCamera(50, aspect(), 0.1, 120);
     this.built = false;
     this.screenCanvas = document.createElement('canvas'); this.screenCanvas.width = 1024; this.screenCanvas.height = 256;
     this.screenTex = new THREE.CanvasTexture(this.screenCanvas); this.screenTex.colorSpace = THREE.SRGBColorSpace;
@@ -560,6 +640,7 @@ export class Ring {
         const map = mapKind === 'fabric' ? fabric : mapKind === 'leather' ? leather : metal;
         mat = new THREE.MeshStandardMaterial({ color: kind, map: map || null, roughness: mapKind === 'metal' ? 0.35 : 0.7, metalness: mapKind === 'metal' ? 0.8 : 0 });
       }
+      if (mat.isMeshStandardMaterial) nearFade(mat);
       const m = new THREE.Mesh(geo, mat);
       m.castShadow = name.startsWith('Ring_Post') || name.startsWith('Ring_Rope');
       m.receiveShadow = true;
@@ -595,17 +676,16 @@ export class Ring {
     }
     this.built = true;
   }
-  setScreens(title, name, accent = '#E1252B') {
+  setScreens(title, name) {
     const c = this.screenCanvas.getContext('2d');
     c.fillStyle = '#0A0A0C'; c.fillRect(0, 0, 1024, 256);
-    c.fillStyle = accent; c.fillRect(0, 0, 12, 256);
     c.fillStyle = '#9A9AA3'; c.font = '600 44px Inter, sans-serif'; c.fillText(title.toUpperCase(), 48, 86);
     c.fillStyle = '#F4F4F6'; c.font = 'italic 800 104px "Barlow Condensed", sans-serif'; c.fillText(name.toUpperCase().slice(0, 18), 44, 200);
     this.screenTex.needsUpdate = true;
   }
   activate(update) {
     view.scene = this.scene; view.camera = this.camera; view.visible = true;
-    this.camera.aspect = window.innerWidth / window.innerHeight; this.camera.updateProjectionMatrix();
+    this.camera.aspect = aspect(); this.camera.updateProjectionMatrix();
     this.ground();
     view.update = update;
   }
