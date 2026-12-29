@@ -1,7 +1,7 @@
 // Punchload web prototype: screens, save and flow. All visible text comes from strings.json.
 import {
   T, loadStrings, levelInfo, LEAGUE_COUNT, LEVELS_PER_LEAGUE, OUTFITS, MODELS, GLOVES, WEAPONS, SKILLS, STORE,
-  PASS_TIERS, PASS_POINTS_PER_TIER, PASS_PAGE, passReward, passLook, outfitColors, seasonSet, isCosmetic, OUTFIT_TIERS, SEASON_MAIN, HIT_TINTS, ALBUM_KEYS, GYM_STATS, DAILY, CARDS, CITY_TINTS,
+  PASS_TIERS, PASS_POINTS_PER_TIER, passReward, passLook, outfitColors, seasonSet, isCosmetic, OUTFIT_TIERS, SEASON_MAIN, HIT_TINTS, ALBUM_KEYS, GYM_STATS, DAILY, CARDS, CITY_TINTS,
 } from './data.js';
 import { THREE, startLoop, loadCore, manager, Showcase, view, renderer, preloadBody, loadRingAssets } from './engine.js';
 import { Fight, getRing } from './fight.js';
@@ -118,8 +118,10 @@ const outfitColor = () => (OUTFITS.find((o) => o.key === save.outfit) || OUTFITS
 const starsHtml = (n, max = 3, size = 14) => `<span class="stars">${[0, 1, 2].slice(0, max).map((i) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24"><path d="M12 2l3 7 7 .6-5.3 4.7 1.6 7.2L12 17.8 5.7 21.5l1.6-7.2L2 9.6 9 9z" fill="${i < n ? '#E8B04B' : '#2A2A31'}"/></svg>`).join('')}</span>`;
 let safeEl = null;
 function mount(html, cls = '') {
+  const toasts = ui.querySelectorAll('.toast'); // a message shown just before a redraw stays up
   ui.innerHTML = `<div class="safe ${cls}"><div class="screen fadein">${html}</div></div>`;
   safeEl = ui.firstChild;
+  toasts.forEach((t) => ui.appendChild(t));
   return safeEl;
 }
 function on(sel, ev, fn, root = ui) { root.querySelectorAll(sel).forEach((el) => el.addEventListener(ev, (e) => { if (ev === 'click') sfx.tap(); fn(e, el); })); }
@@ -874,9 +876,9 @@ screens.store = ({ tab = 'featured' } = {}) => {
 };
 
 // ---------- arena pass ----------
-// Mirrors the Unity pass screen: season card and the lobby fighter in the season set on the left,
-// five tiers a page on the right with the fifth as a big card, a black and gold paid lane and lock icons.
-let passPage = -1, passTry = -1;
+// Mirrors the Unity pass screen: a showcase with the season gloves on top, and the 30 tiers as one road under it,
+// the free lane above the tier line and the black and gold premium lane below it.
+let passTry = -1, passScroll = null;
 const passTier = () => Math.min(PASS_TIERS, Math.floor(save.pass.points / PASS_POINTS_PER_TIER));
 function passSeasonName() { return T('pass.glove.' + seasonSet(save.pass.season).look); }
 function rewardName(r) {
@@ -890,18 +892,46 @@ function rewardName(r) {
 function rewardKind(r) {
   return r.outfit != null ? T('pass.kind.outfit') : r.hit != null ? T('pass.kind.hit') : r.move != null ? T('pass.kind.move') : r.entrance != null ? T('pass.kind.entrance') : '';
 }
-function rewardIcon(r, big) {
-  const sz = big ? 'xl' : 'l';
-  if (r.outfit != null) { const c = outfitColors(save.pass.season, r.outfit); const col = c.main === 0x101014 ? c.trim : c.main; return `<span style="color:${hex(col)}">${ic('robe', 'xl')}</span>`; }
-  if (r.hit != null) return `<span style="color:${HIT_TINTS[r.hit]}">${ic('spark', 'xl')}</span>`;
-  if (r.move != null) return `<span class="gold">${ic('star', 'xl')}</span>`;
-  if (r.entrance != null) return `<span class="gold">${ic('spot', 'xl')}</span>`;
-  if (r.chest) return `<span class="${r.chest === 'gold' ? 'gold' : r.chest === 'silver' ? '' : 'orange'}">${ic('chest', sz)}</span>`;
-  if (r.energy) return `<span class="teal">${ic('bolt', sz)}</span>`;
-  if (r.gems) return `<span style="color:var(--gem)">${ic('gem', sz)}</span>`;
-  return `<span class="gold">${ic('coin', sz)}</span>`;
+// The season gloves are one neutral render in three layers (leather, trim, highlights), painted here in any outfit colour.
+const GLOVE_LAYERS = ['leather', 'trim', 'shine'];
+const gloveArt = {};
+let gloveLayers = null;
+function loadGloveLayers() {
+  if (!gloveLayers) {
+    gloveLayers = Promise.all(GLOVE_LAYERS.map((n) => new Promise((done) => {
+      const im = new Image(); im.onload = () => done(im); im.onerror = () => done(null); im.src = `./img/pass/glove-${n}.png`;
+    })));
+  }
+  return gloveLayers;
 }
-const rewardAmount = (r) => r.energy ? '+' + r.energy : r.gems && !r.chest ? '+' + r.gems : r.gold && !r.chest ? '+' + fmt(r.gold) : '';
+function paintGloves(layers, main, trim) {
+  const w = 640, h = 480, out = document.createElement('canvas'); out.width = w; out.height = h;
+  const ctx = out.getContext('2d');
+  layers.forEach((im, i) => {
+    if (!im) return;
+    if (i === 2) { ctx.drawImage(im, 0, 0, w, h); return; }
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const x = c.getContext('2d');
+    x.drawImage(im, 0, 0, w, h);
+    x.globalCompositeOperation = 'multiply'; x.fillStyle = hex(i ? trim : main); x.fillRect(0, 0, w, h);
+    x.globalCompositeOperation = 'destination-in'; x.drawImage(im, 0, 0, w, h);
+    ctx.drawImage(c, 0, 0);
+  });
+  return out.toDataURL('image/png');
+}
+async function loadGloveArt(season) {
+  if (gloveArt.season === season) return;
+  const layers = await loadGloveLayers();
+  for (let v = 0; v < 3; v++) { const c = outfitColors(season, v); gloveArt[v] = paintGloves(layers, c.main, c.trim); }
+  gloveArt.season = season;
+}
+function rewardArt(r) {
+  if (r.outfit != null) return `<img src="${gloveArt[r.outfit]}" alt="">`;
+  if (r.hit != null) return `<b class="hitglow" style="--h:${HIT_TINTS[r.hit]}"></b><img class="hitglove" src="${gloveArt[0]}" alt="">`;
+  const n = r.move != null ? 'move-' + r.move : r.entrance != null ? 'entrance-' + r.entrance : r.chest ? 'chest-' + r.chest : r.energy ? 'energy' : r.gems ? 'gems' : 'coins';
+  return `<img src="./img/pass/${n}.png" alt="">`;
+}
+const rewardAmount = (r) => r.energy ? T('pass.amount.energy', r.energy) : r.gems && !r.chest ? T('pass.amount.gems', r.gems) : r.gold && !r.chest ? fmt(r.gold) : '';
 function passGotText(r) {
   if (r.outfit != null) return T('pass.got.outfit', rewardName(r));
   if (r.hit != null) return T('pass.got.hit', rewardName(r));
@@ -910,94 +940,110 @@ function passGotText(r) {
   if (r.chest) return T('pass.got.chest', rewardName(r), r.gold, r.gems);
   return '';
 }
+const PASS_GAP = 6;
+const passBig = (t) => t % 10 === 0;
+const passCardWidth = (t) => (passBig(t) ? 132 : t % 5 === 0 ? 92 : 78);
 screens.pass = async () => {
-  backdrop('plain');
-  const tier = passTier(), season = save.pass.season, owned = save.pass.owned;
-  if (passPage < 0) passPage = Math.min(Math.floor(Math.max(0, tier - 1) / PASS_PAGE), PASS_TIERS / PASS_PAGE - 1);
-  const pages = PASS_TIERS / PASS_PAGE, first = passPage * PASS_PAGE + 1;
+  no3d(); backdrop('plain');
+  const tier = passTier(), season = save.pass.season, owned = save.pass.owned, full = tier >= PASS_TIERS;
+  await loadGloveArt(season);
+  if (current !== 'pass') return;
   const claimable = [];
   for (let t = 1; t <= tier; t++) { if (!save.pass.claimed['free' + t]) claimable.push('free' + t); if (owned && !save.pass.claimed['paid' + t]) claimable.push('paid' + t); }
-  const today = new Date().toISOString().slice(0, 10);
-  const loopOn = owned && tier >= PASS_TIERS, loopReady = loopOn && save.set.loopDay !== today;
-  const cell = (kind, t) => {
-    const r = passReward(t, kind, season), key = kind + t, big = t % 5 === 0, paid = kind === 'paid';
-    const open = t <= tier && (!paid || owned), got = save.pass.claimed[key], locked = paid ? !owned || t > tier : t > tier;
-    const label = big ? T('pass.cell.big') : paid && isCosmetic(r) ? rewardKind(r) : '';
-    const name = isCosmetic(r) || r.chest ? rewardName(r) : rewardAmount(r);
-    return `<button class="pcell ${paid ? 'paid' : ''} ${big ? 'big' : ''} ${open && !got ? 'ok' : ''} ${got ? 'got' : ''}" data-cl="${key}" ${open && !got ? '' : 'disabled'}>
-      <span class="pt tab">${t}</span>${locked ? `<span class="plock">${ic('lock')}</span>` : ''}
-      ${label ? `<span class="plbl">${label}</span>` : '<span class="plbl"></span>'}
-      ${rewardIcon(r, big || paid)}
-      <span class="pname">${got ? T('pass.cell.claimed') : open ? T('pass.cell.claim') : name}</span></button>`;
+  const day = today(), loopOn = owned && full, loopReady = loopOn && save.set.loopDay !== day;
+
+  // the road: left edge and middle of every tier's column
+  const mid = [0]; let x = 0;
+  const left = [0];
+  for (let t = 1; t <= PASS_TIERS; t++) { left[t] = x; mid[t] = x + passCardWidth(t) / 2; x += passCardWidth(t) + PASS_GAP; }
+  const roadWidth = x - PASS_GAP;
+  const into = (save.pass.points % PASS_POINTS_PER_TIER) / PASS_POINTS_PER_TIER;
+  const done = full ? roadWidth : mid[tier] + (mid[tier + 1] - mid[tier]) * into;
+  const card = (kind, t) => {
+    const r = passReward(t, kind, season), key = kind + t, paid = kind === 'paid';
+    const got = save.pass.claimed[key], ok = t <= tier && (!paid || owned) && !got;
+    const label = got ? T('pass.cell.claimed') : ok ? T('pass.cell.claim') : isCosmetic(r) || r.chest ? rewardName(r) : rewardAmount(r);
+    return `<button class="pcard2 ${paid ? 'paid' : ''} ${passBig(t) ? 'big' : ''} ${ok ? 'ok' : ''} ${got ? 'got' : ''}" data-cl="${key}" style="left:${left[t]}px;width:${passCardWidth(t)}px">
+      <span class="art">${rewardArt(r)}</span>${got ? '<i class="tickmark"></i>' : paid && !owned ? `<span class="plock">${ic('lock')}</span>` : ''}<span class="pname">${label}</span></button>`;
   };
-  const lane = (kind) => Array.from({ length: PASS_PAGE }, (_, i) => cell(kind, first + i)).join('');
-  const worn = save.set.worn.outfit;
-  const sw = OUTFIT_TIERS.map((t, v) => {
-    const c = outfitColors(season, v), have = save.set.owned.includes(v);
-    return `<button class="swatch ${worn === v ? 'on' : ''} ${passTry === v ? 'try' : ''}" data-sw="${v}" style="--c:${hex(c.main)};--t:${hex(c.trim)}"><i></i>${have ? '' : `<span class="plock">${ic('lock')}</span>`}</button>`;
+  const lane = (kind) => Array.from({ length: PASS_TIERS }, (_, i) => card(kind, i + 1)).join('');
+  const marks = Array.from({ length: PASS_TIERS }, (_, i) => `<span class="pmark ${i + 1 === tier ? 'cur' : i + 1 < tier ? 'done' : ''}" style="left:${mid[i + 1]}px">${i + 1}</span>`).join('');
+
+  const worn = save.set.worn.outfit, shown = passTry >= 0 ? passTry : worn >= 0 ? worn : 0;
+  const colors = OUTFIT_TIERS.map((t, v) => {
+    const c = outfitColors(season, v);
+    return `<button class="setcolor ${shown === v ? 'on' : ''}" data-sw="${v}" style="--c:${hex(c.main)};--t:${hex(c.trim)}"><i></i></button>`;
   }).join('');
-  const setNote = passTry >= 0 ? T('pass.set.try', OUTFIT_TIERS[passTry]) : worn >= 0 ? T('pass.outfit.' + worn, passSeasonName()) : T('pass.set.tap');
-  mount(`${header(T('pass.screen.title'), wallet())}
-    <div class="abs passleft">
-      <div class="card" style="padding:8px 10px;border-left:3px solid var(--reward)">
-        <div class="row"><span class="lbl gold" style="font-size:11px">${T('pass.season', season)} \u00b7 ${passSeasonName()}</span><span class="small ml-auto">${T('pass.days_left', Math.max(1, 31 - new Date().getDate()))}</span></div>
-        <div class="row gap8" style="margin-top:4px"><span class="body b6">${T('pass.tier', tier, PASS_TIERS)}</span></div>
-        <div class="bar" style="height:4px;margin-top:4px"><i style="width:${tier >= PASS_TIERS ? 100 : save.pass.points % PASS_POINTS_PER_TIER}%;background:var(--reward)"></i></div>
-        <div class="small" style="margin-top:3px">${tier >= PASS_TIERS ? T('pass.points.full') : T('pass.points', save.pass.points % PASS_POINTS_PER_TIER, PASS_POINTS_PER_TIER)}</div>
+  const note = passTry >= 0 ? T('pass.set.try', OUTFIT_TIERS[passTry]) : worn >= 0 ? T('pass.glove.owned') : T('pass.set.tap');
+  const actions = [];
+  if (!owned) actions.push(`<button class="btn center" id="buy"><span class="num">${T('pass.buy.premium')}</span><span class="num bar2"></span><span class="num">4,99 $</span></button><div class="small">${T('pass.premium.note')}</div>`);
+  if (claimable.length) actions.push(`<button class="btn center goldbtn" id="all"><span class="num">${T('pass.claim_all', claimable.length)}</span></button>`);
+  if (loopOn) actions.push(`<button class="btn center ${loopReady ? 'goldbtn' : 'dis'}" id="loop"><span class="num">${loopReady ? T('pass.loop.ready') : T('pass.loop.done')}</span></button>`);
+  if (owned && !actions.length) actions.push(`<div class="lbl gold">${T('pass.buy.owned')}</div>`);
+  mount(`<div class="passhero">
+      <div class="glow"></div>
+      <button class="heroglove" id="glove" data-sw="${(shown + 1) % 3}"><img src="${gloveArt[shown]}" alt=""></button>
+      <div class="setcolors">${colors}</div>
+      <div class="passinfo">
+        <div class="lbl red">${T('pass.season', season)} \u00b7 ${T('pass.days_left', Math.max(1, 31 - new Date().getDate()))}</div>
+        <div class="h1">${rewardName({ outfit: shown })}</div>
+        <div class="row"><span class="lbl">${T('pass.tier', tier, PASS_TIERS)}</span><span class="small ml-auto">${full ? T('pass.points.full') : T('pass.points.short', save.pass.points % PASS_POINTS_PER_TIER, PASS_POINTS_PER_TIER)}</span></div>
+        <div class="bar"><i style="width:${full ? 100 : into * 100}%"></i></div>
+        <div class="small">${note}</div>
       </div>
-      <div class="grow"></div>
-      <div class="setcard">
-        <div class="lbl gold" style="font-size:10px;letter-spacing:1px">${T('pass.set.caption')}</div>
-        <div class="small" style="margin:2px 0 6px;color:var(--text)">${setNote}</div>
-        <div class="row gap8">${sw}</div>
-      </div>
-      <button class="btn passbuy ${owned ? 'dis' : ''}" id="buy"><span class="num">${owned ? T('pass.buy.owned') : T('proto.pass.buy')}</span></button>
+      <div class="passactions ${actions.length > 1 ? 'two' : ''}">${actions.join('')}</div>
     </div>
-    <div class="abs passright">
-      <div class="row gap8">
-        <button class="iconbtn sm" id="pprev" ${passPage === 0 ? 'disabled' : ''} style="transform:scaleX(1)">${ic('back')}</button>
-        <span class="lbl" style="font-size:11px">${T('pass.page', first, first + PASS_PAGE - 1)}</span>
-        <button class="iconbtn sm" id="pnext" ${passPage === pages - 1 ? 'disabled' : ''} style="transform:scaleX(-1)">${ic('back')}</button>
-        <span class="small">${passPage + 1}/${pages}</span>
-        <div class="ml-auto row gap8">
-          ${loopOn ? `<button class="btn sm ${loopReady ? '' : 'dis'}" id="loop" style="${loopReady ? 'background:var(--reward)' : ''}"><span class="num" style="${loopReady ? 'color:#000' : ''}">${loopReady ? T('pass.loop.ready') : T('pass.loop.done')}</span></button>` : ''}
-          <button class="btn sm ${claimable.length ? '' : 'dis'}" id="all"><span class="num">${claimable.length ? T('pass.claim_all', claimable.length) : T('pass.claim_none')}</span></button>
-        </div>
-      </div>
-      <div class="lbl muted" style="font-size:10px;margin:6px 0 3px">${T('pass.lane.free')}</div>
-      <div class="row gap6">${lane('free')}</div>
-      <div class="lbl gold" style="font-size:10px;margin:8px 0 3px">${T('pass.lane.paid')}</div>
-      <div class="row gap6 paidlane">${lane('paid')}</div>
-      <div class="small" style="margin-top:6px">${T('pass.glove.note')} \u00b7 ${T('store.note.test')}</div>
-    </div>`);
-  on('#back', 'click', () => { passTry = -1; passPage = -1; go('lobby'); });
-  const claim = (key) => { const kind = key.startsWith('free') ? 'free' : 'paid'; const t = +key.slice(4); save.pass.claimed[key] = true; const r = passReward(t, kind, season); give(r); return r; };
+    ${header(T('pass.screen.title'), wallet())}
+    <div class="passroad">
+      <div class="lanetag">${T('pass.lane.free')}</div><div class="lanetag paid">${T('pass.lane.premium')}</div>
+      <div class="roadscroll scrollx"><div class="road" style="width:${roadWidth + 24}px">
+        <div class="lane">${lane('free')}</div>
+        <div class="roadline" style="width:${roadWidth}px"><i style="width:${done}px"></i></div>${marks}
+        <div class="lane paid">${lane('paid')}</div>
+      </div></div>
+    </div>`, 'passscreen');
+  const road = $('.roadscroll');
+  const firstClaim = claimable.length ? +claimable[0].slice(4) : Math.max(1, tier);
+  road.scrollLeft = passScroll == null ? Math.max(0, left[firstClaim] - 90) : passScroll;
+  road.addEventListener('scroll', () => { passScroll = road.scrollLeft; }, { passive: true });
+  // a mouse drags the road or turns the wheel; fingers scroll it natively
+  let drag = null, moved = false;
+  road.addEventListener('wheel', (e) => { e.preventDefault(); road.scrollLeft += (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) / S.s; }, { passive: false });
+  road.addEventListener('pointerdown', (e) => { moved = false; if (e.pointerType === 'mouse') drag = { x: e.clientX, s: road.scrollLeft }; });
+  road.addEventListener('pointermove', (e) => { if (!drag) return; const d = e.clientX - drag.x; if (Math.abs(d) > 6) moved = true; if (moved) road.scrollLeft = drag.s - d / S.s; });
+  for (const ev of ['pointerup', 'pointerleave']) road.addEventListener(ev, () => { drag = null; });
+
+  on('#back', 'click', () => { passTry = -1; passScroll = null; go('lobby'); });
+  const claim = (key) => { const r = passReward(+key.slice(4), key.slice(0, 4), season); save.pass.claimed[key] = true; give(r); return r; };
   const after = (rs) => {
-    const looks = rs.some(isCosmetic);
-    if (looks) passTry = -1;
+    if (rs.some(isCosmetic)) passTry = -1;
     persist(); sfx.coin();
-    const shown = rs.find(isCosmetic) || rs.find((r) => r.chest);
-    toast(rs.length > 1 ? T('pass.got.many', rs.length) : shown ? passGotText(shown) : T('pass.got.many', 1));
+    const named = rs.find(isCosmetic) || rs.find((r) => r.chest), r = rs[0];
+    toast(rs.length > 1 ? T('pass.got.many', rs.length) : named ? passGotText(named) : r.energy ? T('pass.got.energy', r.energy) : r.gems ? T('pass.got.gems', r.gems) : T('pass.got.gold', r.gold));
     go('pass');
-    if (looks) setTimeout(() => { if (show.fighter) show.fighter.victory(); }, 900);
   };
-  on('[data-cl]', 'click', (e, el) => after([claim(el.dataset.cl)]));
-  on('#all', 'click', () => { if (!claimable.length) return; after(claimable.map(claim)); });
-  on('#buy', 'click', () => { if (owned) return; save.pass.owned = true; persist(); toast(T('pass.bought')); go('pass'); });
-  on('#pprev', 'click', () => { if (passPage > 0) { passPage--; go('pass'); } });
-  on('#pnext', 'click', () => { if (passPage < pages - 1) { passPage++; go('pass'); } });
+  on('[data-cl]', 'click', (e, el) => {
+    if (moved) return;
+    const key = el.dataset.cl, t = +key.slice(4);
+    if (claimable.includes(key)) { after([claim(key)]); return; }
+    // any other card says what it is
+    const r = passReward(t, key.slice(0, 4), season);
+    const parts = [T('pass.tier', t, PASS_TIERS), rewardKind(r), isCosmetic(r) || r.chest ? rewardName(r) : rewardAmount(r) + (r.gold ? ' ' + T('pass.unit.gold') : ''),
+      save.pass.claimed[key] ? T('pass.cell.claimed') : key.startsWith('paid') && !owned ? T('pass.cell.locked') : ''];
+    toast(parts.filter(Boolean).join(' \u00b7 '));
+  });
+  on('#all', 'click', () => after(claimable.map(claim)));
+  on('#buy', 'click', () => { save.pass.owned = true; persist(); toast(T('pass.bought')); go('pass'); });
   on('#loop', 'click', () => {
     if (!loopReady) return;
-    save.set.loopDay = today; give({ gold: 450, gems: 10 }); persist(); sfx.coin();
+    save.set.loopDay = day; give({ gold: 450, gems: 10 }); persist(); sfx.coin();
     toast(T('pass.got.chest', T('gear.chest.silver'), 450, 10)); go('pass');
   });
   on('[data-sw]', 'click', (e, el) => {
     const v = +el.dataset.sw;
-    if (save.set.owned.includes(v)) { save.set.worn.outfit = v; passTry = -1; persist(); }
-    else passTry = passTry === v ? -1 : v;
+    if (save.set.owned.includes(v)) { save.set.worn.outfit = v; passTry = -1; persist(); } else passTry = v;
     go('pass');
   });
-  await showFighter('pass', passTry);
 };
 
 // ---------- gear ----------

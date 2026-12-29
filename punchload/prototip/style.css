@@ -214,30 +214,51 @@ input.name{-webkit-user-select:text;user-select:text;touch-action:auto}
 @keyframes dpop{0%{opacity:0;margin-top:10px}20%{opacity:1;margin-top:0}100%{opacity:0;margin-top:-26px}}
 .drill-res{position:absolute;right:calc(28px + var(--sr));top:50%;transform:translateY(-50%);width:330px;padding:16px 18px;background:rgba(20,20,24,.94)}
 
-/* Arena Pass (season set) */
-.passleft{left:16px;top:58px;bottom:10px;width:236px;display:flex;flex-direction:column;gap:6px;pointer-events:none}
-.passleft>*{pointer-events:auto}.passleft>.grow{pointer-events:none}
-.setcard{background:rgba(21,18,12,.88);border:1px solid var(--reward);border-radius:2px;padding:7px 9px}
-.swatch{position:relative;width:46px;height:46px;border-radius:2px;background:#0E0E11;border:1px solid var(--line);display:flex;align-items:center;justify-content:center}
-.swatch i{width:30px;height:30px;border-radius:50%;background:var(--c);box-shadow:0 0 0 3px var(--t)}
-.swatch.on{border-color:var(--reward);box-shadow:0 0 0 1px var(--reward) inset}
-.swatch.try{border-color:var(--text);border-style:dashed}
-.swatch .plock{position:absolute;right:2px;bottom:2px}
-.passbuy{width:100%;height:44px;background:#15120C;border:1px solid var(--reward)}.passbuy .num{color:var(--reward)}
-.passbuy.dis{border-color:var(--line)}.passbuy.dis .num{color:var(--muted)}
-.passright{left:266px;right:16px;top:58px}
-.pcell{position:relative;flex:1 1 0;min-width:0;height:96px;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:6px 4px;background:var(--surface);border:1px solid var(--line);border-radius:2px}
-.pcell.big{flex:1.45 1 0}
-.pcell.paid{height:122px;background:#15120C;border-color:rgba(232,176,75,.45)}
-.pcell.paid.big{border-color:var(--reward);background:linear-gradient(180deg,#2A2112,#15120C)}
-.pcell.big:not(.paid){border-color:#3A3A44}
-.pcell.ok{border-color:var(--reward);box-shadow:0 0 0 1px var(--reward) inset,0 0 14px rgba(232,176,75,.35)}
-.pcell.got{opacity:.45}
-.pcell .pt{position:absolute;left:5px;top:4px;font-size:10px;color:var(--muted)}
-.pcell .plock{position:absolute;right:4px;top:4px;opacity:.7}
-.plock .ic{width:12px;height:12px}
-.pcell .plbl{font-family:inherit;font-size:9px;letter-spacing:.8px;font-weight:800;color:var(--reward);min-height:11px;text-align:center}
-.pcell .pname{font-size:10px;font-weight:700;letter-spacing:.3px;text-align:center;line-height:1.1;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Arena Pass: season showcase on top, the 30-tier road under it. The road keeps its height, the showcase takes the rest. */
+.passhero{position:absolute;left:0;right:0;top:0;bottom:214px;overflow:hidden}
+.passhero .glow{position:absolute;inset:0;background:radial-gradient(ellipse 330px 190px at 56% 45%,rgba(225,37,43,.42),transparent 70%)}
+.heroglove{position:absolute;left:calc(56% - 130px);bottom:-14px;width:240px;height:180px}
+.heroglove img{width:100%;height:100%;object-fit:contain;display:block;pointer-events:none}
+.heroglove:active{transform:scale(.98)}
+.setcolors{position:absolute;right:240px;bottom:12px;display:flex;flex-direction:column;gap:2px}
+.setcolor{width:40px;height:36px;display:flex;align-items:center;justify-content:center}
+.setcolor i{width:20px;height:20px;background:var(--c);border:3px solid var(--t);opacity:.75}
+.setcolor.on i{opacity:1;outline:2px solid #fff;outline-offset:2px}
+.passinfo{position:absolute;left:74px;bottom:2px;width:min(260px,34%)}
+.passinfo .h1{font-size:44px;margin:3px 0 5px;white-space:nowrap}
+.passinfo .lbl{font-size:12px;letter-spacing:1.3px;line-height:15px;white-space:nowrap}
+.passinfo .bar{height:6px;margin:3px 0}
+.passactions{position:absolute;right:20px;bottom:18px;width:212px;text-align:center}
+.passactions .btn{height:48px;width:100%;padding:0 12px;gap:10px;white-space:nowrap}
+.passactions .btn .num{font-size:22px}.passactions .small{margin-top:5px}
+.passactions .bar2{width:2px;height:20px;background:rgba(255,255,255,.5);transform:skewX(-10deg)}
+.passactions.two{bottom:4px}.passactions.two .btn{height:44px}.passactions.two .small{margin:2px 0 3px}.passactions.two .btn+.btn{margin-top:8px}
+.btn.goldbtn{background:var(--reward)}.btn.goldbtn .num{color:#0A0A0C}
+.passroad{position:absolute;left:20px;right:0;bottom:10px;height:204px}
+.lanetag{position:absolute;left:0;top:0;width:26px;height:76px;writing-mode:vertical-rl;transform:rotate(180deg);display:flex;align-items:center;justify-content:center;background:#1B1B21;color:var(--text);font:600 11px/1 Inter;letter-spacing:1px;text-transform:uppercase}
+.lanetag.paid{top:106px;height:98px;background:var(--reward);color:#0A0A0C}
+.roadscroll{position:absolute;left:32px;right:0;top:0;bottom:0}
+.road{position:relative;height:204px}
+.lane{position:absolute;left:0;right:0;top:0;height:76px}.lane.paid{top:106px;height:98px}
+.pcard2{position:absolute;top:0;height:100%;overflow:hidden;background:linear-gradient(180deg,#1A1A20,#111115);border:1px solid var(--line)}
+.pcard2.paid{background:linear-gradient(180deg,#231B0E,#100D08);border-color:#5b4722}
+.pcard2.big{background:radial-gradient(ellipse at 50% 45%,#34343e,#131318 75%);border-color:#6b6b78}
+.pcard2.big.paid{background:radial-gradient(ellipse at 50% 45%,#5a1216,#1a0a0b 75%);border-color:var(--reward)}
+.pcard2.ok{border:2px solid var(--reward);box-shadow:0 0 14px rgba(232,176,75,.35) inset}
+.pcard2:active{filter:brightness(1.25)}
+.pcard2 .art{position:absolute;left:4px;right:4px;top:4px;bottom:21px;display:flex;align-items:center;justify-content:center}
+.pcard2 .art img{width:100%;height:100%;object-fit:contain;position:relative}
+.pcard2 .hitglow{position:absolute;inset:-4px 0;background:radial-gradient(circle at 56% 42%,#fff 0 4%,var(--h) 16%,transparent 62%);opacity:.8}
+.pcard2 .hitglove{transform:rotate(24deg) scale(.86)}
+.pcard2.got .art{opacity:.26;filter:grayscale(1)}
+.pcard2 .pname{position:absolute;left:3px;right:3px;bottom:4px;text-align:center;font:600 12px/14px Inter;color:var(--text)}
+.pcard2.ok .pname{color:var(--reward)}.pcard2.got .pname{color:var(--muted)}
+.pcard2 .plock{position:absolute;right:4px;top:4px;color:#c9c9d2;display:flex}.plock .ic{width:13px;height:13px}
+.tickmark{position:absolute;left:50%;top:36%;width:18px;height:9px;border:solid var(--text);border-width:0 0 3px 3px;transform:translate(-50%,-50%) rotate(-45deg)}
+.roadline{position:absolute;left:0;top:89px;height:4px;background:var(--line)}.roadline i{display:block;height:100%;background:var(--action)}
+.pmark{position:absolute;top:81px;width:26px;height:20px;margin-left:-13px;display:flex;align-items:center;justify-content:center;background:#1B1B21;color:var(--muted);font:italic 700 18px/1 'Barlow Condensed',sans-serif}
+.pmark.done{background:var(--action-dark);color:#fff}
+.pmark.cur{top:78px;width:38px;height:26px;margin-left:-19px;background:var(--action);border:2px solid #fff;color:#fff;font-size:22px}
 .spark.tint{background:radial-gradient(circle,#fff 0 12%,var(--hit) 30%,rgba(0,0,0,0) 64%)}
 .entr{position:absolute;pointer-events:none;width:220px;height:300px;margin:-260px 0 0 -110px;animation:entr 2.2s ease-out forwards}
 .entr.e0{background:radial-gradient(ellipse at 50% 92%,rgba(200,200,210,.55),rgba(120,120,130,.25) 35%,rgba(0,0,0,0) 65%)}
