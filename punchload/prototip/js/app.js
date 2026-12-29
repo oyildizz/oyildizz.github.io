@@ -12,21 +12,32 @@ import { Drill, DRILL, drillFor, multiplier, GEAR_MAX, GEAR_STEP, GEAR_COST } fr
 // ---------- stage scaling ----------
 const bg = document.getElementById('bg');
 const ui = document.getElementById('ui');
-const S = { s: 1, W: 844, H: 390, sl: 0, sr: 0 };
+const S = { s: 1, W: 844, H: 390, sl: 0, sr: 0, ox: 0, oy: 0 };
 const probe = document.createElement('div');
 probe.style.cssText = 'position:fixed;left:0;top:0;padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right);visibility:hidden;pointer-events:none';
 document.body.appendChild(probe);
+// iPhone Safari: size to the visible area (toolbars and tab bar excluded) and keep the stage pinned to it,
+// so the screens don't slide or get cut when the bars move or the page is nudged.
+const vv = window.visualViewport;
 function layout() {
-  const w = window.innerWidth, h = window.innerHeight;
+  const w = vv ? vv.width : window.innerWidth, h = vv ? vv.height : window.innerHeight;
+  const ox = vv ? vv.offsetLeft : 0, oy = vv ? vv.offsetTop : 0;
+  S.ox = ox; S.oy = oy;
   S.s = Math.min(w / 760, h / 390);
   S.W = w / S.s; S.H = h / S.s;
   const cs = getComputedStyle(probe);
   S.sl = (parseFloat(cs.paddingLeft) || 0) / S.s; S.sr = (parseFloat(cs.paddingRight) || 0) / S.s;
-  for (const el of [bg, ui]) { el.style.width = S.W + 'px'; el.style.height = S.H + 'px'; el.style.transform = `scale(${S.s})`; }
+  for (const el of [bg, ui]) { el.style.width = S.W + 'px'; el.style.height = S.H + 'px'; el.style.left = ox + 'px'; el.style.top = oy + 'px'; el.style.transform = `scale(${S.s})`; }
   ui.style.setProperty('--sl', S.sl + 'px'); ui.style.setProperty('--sr', S.sr + 'px');
 }
 window.addEventListener('resize', layout);
 window.addEventListener('orientationchange', () => setTimeout(layout, 300));
+if (vv) { vv.addEventListener('resize', layout); vv.addEventListener('scroll', layout); }
+// Fast taps on VUR must not become Safari's double-tap zoom or pinch zoom.
+let lastTouchEnd = 0;
+document.addEventListener('touchend', (e) => { const now = Date.now(); if (now - lastTouchEnd < 350) e.preventDefault(); lastTouchEnd = now; }, { passive: false });
+for (const g of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(g, (e) => e.preventDefault(), { passive: false });
+document.addEventListener('scroll', () => { if (window.scrollX || window.scrollY) window.scrollTo(0, 0); });
 layout();
 
 // ---------- save ----------
@@ -538,7 +549,7 @@ class Hud {
     const touch = document.getElementById('touch'), joy = document.getElementById('joy'), knob = joy.firstChild;
     const left = save.settings.stick !== 'right';
     let id = null, ox = 0, oy = 0;
-    const toStage = (e) => [e.clientX / S.s, e.clientY / S.s];
+    const toStage = (e) => [(e.clientX - S.ox) / S.s, (e.clientY - S.oy) / S.s];
     touch.addEventListener('pointerdown', (e) => {
       const [x, y] = toStage(e);
       if (id !== null) return;

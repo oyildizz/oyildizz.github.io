@@ -1,9 +1,9 @@
 :root{--ground:#0A0A0C;--floor:#2A2833;--danger:#FF3B30;--action:#E1252B;--action-dark:#8E1418;--reward:#E8B04B;--energy:#3DA89F;--player:#FF9500;--enemy:#D7263D;--surface:#141418;--surface-dark:#0E0E11;--line:#2A2A31;--gem:#8FC7E8;--muted:#9A9AA3;--ink:#050506;--text:#F4F4F6}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;height:100%;background:var(--ground);overflow:hidden;color:var(--text);font-family:Inter,system-ui,sans-serif;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;overscroll-behavior:none;touch-action:none}
+html,body{margin:0;height:100%;width:100%;position:fixed;inset:0;background:var(--ground);overflow:hidden;color:var(--text);font-family:Inter,system-ui,sans-serif;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;overscroll-behavior:none;touch-action:none}
 .stage{position:fixed;left:0;top:0;width:844px;height:390px;transform-origin:0 0;overflow:hidden}
 #bg{z-index:0}
-#gl{position:fixed;left:0;top:0;width:100vw;height:100vh;z-index:1;display:block;outline:none}
+#gl{position:fixed;left:0;top:0;width:100%;height:100%;z-index:1;display:block;outline:none}
 #ui{z-index:2}
 #rotate{display:none;position:fixed;inset:0;z-index:50;background:var(--ground);flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;padding:24px}
 @media (orientation:portrait){#rotate{display:flex}}
