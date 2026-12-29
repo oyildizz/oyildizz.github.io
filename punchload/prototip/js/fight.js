@@ -235,7 +235,7 @@ export class Fight {
     const d = Math.min(8, Math.hypot(dx, dz)), k = 0.45 * Math.min(1, 7 / Math.max(7, Math.hypot(dx, dz)));
     this.focus = this.focus || new THREE.Vector3();
     this.focus.set(wx(P.lx + dx * k), 1.05, P.lz + dz * k);
-    const back = (crowd ? 4.7 : 3.5) + d * 0.42, up = (crowd ? 3.0 : 2.05) + d * 0.24;
+    const back = (crowd ? 4.7 : 3.1) + d * 0.42, up = (crowd ? 3.0 : 1.85) + d * 0.24;
     this.focus.x -= 0.3; // a little over the shoulder, so the player does not cover the rival
     return out.set(this.focus.x - 1.25, up, this.focus.z - back);
   }
@@ -445,6 +445,7 @@ export class Fight {
         this.stats.kicks++;
         let dmg = TUNE.kick.dmg * P.power;
         if (e.guard) { e.guard = false; e.f.guard(false); e.dazed = 1.3; e.ai.s = 'dazed'; e.ai.t = 1.3; this.ui.float(e, T('game.float.guard_break'), 'gold'); this.o.onTask && this.o.onTask('kick'); sfx.crack(); }
+        if (!e.dazed) sfx.crackSoft();
         this.damageEnemy(e, dmg, 'kick');
         this.push(e, dx / (d || 1), dz / (d || 1), 1.1);
       } else {

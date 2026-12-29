@@ -427,7 +427,7 @@ export class Showcase {
     // World x is mirrored (screen right is -x when looking down +z), so a look point at -x puts the fighter on the left.
     const F = {
       lobby: { pos: [-0.95, 1.32, -2.85], look: [-0.95, 1.22, 0] },
-      result: { pos: [-1.05, 1.3, -3.1], look: [-1.05, 1.15, 0] },
+      result: { pos: [-1.12, 1.42, -3.45], look: [-1.12, 1.24, 0] },
       brief: { pos: [0.1, 1.28, -3.0], look: [0.1, 1.17, 0] },
       crowd: { pos: [0.16, 1.35, -3.5], look: [0.16, 1.15, 0] },
       look: { pos: [-0.98, 1.3, -3.05], look: [-0.98, 1.1, 0] },

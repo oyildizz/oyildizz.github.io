@@ -639,7 +639,7 @@ class Hud {
         <div class="hud-bar mirror" id="rbar" style="margin-top:5px"><b id="rb2" style="width:100%;right:0;left:auto"></b><i id="rb" style="width:100%;background:var(--enemy);right:0;left:auto"></i></div>
         <div class="small" id="wave" style="margin-top:6px;text-align:right"></div>
       </div>
-      <div class="abs" style="left:50%;top:12px;transform:translateX(-50%);text-align:center"><div class="lbl gold" id="lb"></div></div>
+      <div class="abs" style="left:50%;top:86px;transform:translateX(-50%);text-align:center;white-space:nowrap;text-shadow:0 1px 6px #000"><div class="lbl gold" id="lb"></div></div>
       <button class="iconbtn abs" id="pause" style="left:50%;top:40px;margin-left:-19px;width:38px">${prologue ? '<span class="lbl" style="font-size:11px">' + T('fight.cinematic.skip') + '</span>' : '||'}</button>
       <div class="abs" id="touch" style="inset:0"></div>
       <div class="joy" id="joy" style="display:none"><i></i></div>
@@ -823,7 +823,7 @@ class Hud {
     if (hit >= 0 && !shot) el.style.setProperty('--hit', HIT_TINTS[hit]);
     el.style.left = x + 'px'; el.style.top = y + 'px';
     this.fx.appendChild(el); setTimeout(() => el.remove(), 320);
-    if (this.f.rival === a || this.f.info.type !== 'crowd') restart(this.els.rbar, 'flash');
+    if (this.f.rival === a || this.f.info.type !== 'crowd') restart(this.els.rbar, 'lit');
   }
   hud(f) {
     const P = f.player, e = this.els;
