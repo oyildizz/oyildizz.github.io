@@ -1,7 +1,7 @@
 // The fight: duel, crowd waves and the prologue final. Logic coordinates: lx = screen right, lz = into the screen.
 // World coordinates mirror x (the camera looks down +z, so screen right is -x).
 import { THREE, Ring, FaceOff, makeFighter, preloadBody, loadPicture, slowMo, view } from './engine.js';
-import { TUNE, CARDS, T, levelInfo, GLOVES, WEAPONS, passLook, RIVAL_BODY, crowdLooks, lookPicture } from './data.js';
+import { TUNE, punchPower, playerHealth, rivalHealth, CARDS, T, levelInfo, GLOVES, WEAPONS, passLook, RIVAL_BODY, crowdLooks, lookPicture } from './data.js';
 import { sfx } from './sfx.js';
 
 const R = TUNE.rival;
@@ -46,9 +46,9 @@ export class Fight {
     const p = await makeFighter(model, { paint: pro ? null : s.paint, glove: look ? look.glove : null, gearTint: !!look, gear: glove.icon, gun: weapon.icon, gunOn: false, robe: look && look.robe, trim: look && look.trim, band: look && look.band, robeOn: false });
     const st = pro ? { stamina: 4, speed: 4, power: 4, agility: 4, accuracy: 4 } : s.stats;
     this.player = this.makeActor(p, {
-      side: 'player', hp: TUNE.playerHp + st.stamina * 6 + ((pro ? 40 : s.level) - 1) * 2,
+      side: 'player', hp: playerHealth(st.stamina) + (pro ? 78 : 0),
       speed: TUNE.playerSpeed * (1 + st.speed * 0.02),
-      power: (1 + st.power * 0.04 + ((pro ? 40 : s.level) - 1) * 0.01) * glove.dmg * (this.info.prologue ? 3 : 1),
+      power: punchPower(pro ? { stats: st, level: 40 } : s, glove) * (pro ? 3 : 1),
     });
     this.player.lx = 0; this.player.lz = -2.4;
     // Ring duels are fists only; guns come out in the cage (crowd) and the prologue.
@@ -113,13 +113,13 @@ export class Fight {
     const I = this.info;
     const f = await makeFighter(I.rivalModel, { picture: I.rivalLook && lookPicture(I.rivalLook), glove: 0x1C1B22 });
     const boss = I.type === 'champion', mini = I.type === 'mini_boss';
-    const hp = Math.round(I.hp * I.diff);
+    const hp = rivalHealth(I, this.save);
     const a = this.makeActor(f, { side: 'rival', hp, speed: R.speed * (boss ? 1.12 : mini ? 1.06 : 1), power: I.diff * (boss ? 1.25 : mini ? 1.12 : 1), kind: boss ? 'boss' : mini ? 'mini' : 'normal' });
     a.adv = boss || mini || I.league >= 2;
     a.lx = 0; a.lz = 2.6; a.ai = { s: 'approach', t: 0, plan: [], dashCd: 2 };
     this.r.scene.add(f.root);
     this.enemies.push(a);
-    this.rival = a;
+    this.rival = a; a.look = I.rivalLook;
   }
 
   queueWave(i) {
@@ -142,6 +142,7 @@ export class Fight {
     const base = (I.prologue ? 66 : I.hp) * I.diff;
     const hp = Math.round(isBoss ? I.bossHp : kind === 'armored' ? base * 1.8 : kind === 'fast' ? base * 0.8 : base);
     const a = this.makeActor(f, { side: 'rival', hp, kind, speed: R.speed * (kind === 'fast' ? 1.45 : kind === 'armored' ? 0.8 : 0.95) * (isBoss ? 1.2 : 1), power: I.diff * (kind === 'armored' ? 1.2 : 0.8) * (isBoss ? 1.6 : 1) });
+    a.look = look;
     if (kind === 'armored') f.root.scale.setScalar(1.08);
     if (kind === 'fast') f.root.scale.setScalar(0.94);
     // Enter from the ring corners away from the player.
@@ -248,8 +249,9 @@ export class Fight {
     if (this.state === 'won' || this.state === 'fall') {
       // Close shot on the winner (or the falling player).
       const yaw = P.f.yaw;
-      goal.set(wx(P.lx) + Math.sin(yaw) * 3.4, 1.8, P.lz + Math.cos(yaw) * 3.4);
-      look.set(wx(P.lx), 1.2, P.lz);
+      const far = this.state === 'won' ? 4.1 : 3.4, high = this.state === 'won' ? 1.42 : 1.2; // room for the raised hands
+      goal.set(wx(P.lx) + Math.sin(yaw) * far, 1.8, P.lz + Math.cos(yaw) * far);
+      look.set(wx(P.lx), high, P.lz);
     }
     const k = instant ? 1 : 1 - Math.exp(-5 * dt);
     this.camPos.lerp(goal, k); this.camLook.lerp(look, k);

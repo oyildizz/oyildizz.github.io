@@ -1,5 +1,6 @@
 All sounds are CC0 (public domain), from opengameart.org:
-music-menu, music-fight: T & T Free Cyberpunk Pack 2 (night_club_chill, ai_fight) - /content/t-t-free-cyberpunk-pack-2
+music-menu: Chill lofi inspired by omfgdude, loop edit by qubodup - /content/chill-lofi-inspired-loop-edit
+music-fight: Lofi Hip Hop Loop by omfgdude - /content/lofi-hip-hop-loop
 punch*, heavy, hurt, kick, ko, block: 37 hits/punches - /content/37-hitspunches
 swing*, whoosh: Swishes Sound Pack - /content/swishes-sound-pack
 pistol, shotgun, sniper: Gunshots - /content/gunshots

@@ -2,14 +2,14 @@
 // iOS needs a user gesture before audio starts; the files are fetched early and decoded after that first tap.
 const FILES = ['punch1', 'punch2', 'punch3', 'punch4', 'heavy', 'hurt', 'kick', 'ko', 'block', 'swing1', 'swing2', 'whoosh',
   'pistol', 'shotgun', 'sniper', 'bell', 'cheer', 'ooh', 'crowd', 'music-menu', 'music-fight'];
-const LOOPS = { crowd: 14, 'music-menu': 38.4, 'music-fight': 64 }; // seconds; every loop file has 0.1 s to spare at both ends
+const LOOPS = { crowd: 14, 'music-menu': 97.216, 'music-fight': 127.887 }; // seconds; every loop file has 0.1 s to spare at both ends
 let ctx = null, master = null, sounds = null, music = null, on = true, musicOn = true;
 let raw = null;
 const bufs = {}, beds = {};
 let wanted = null; // the music that should be playing
 
 export function fetchSounds() {
-  if (!raw) raw = FILES.map((n) => [n, fetch(`./audio/${n}.mp3`).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null)]);
+  if (!raw) raw = FILES.map((n) => [n, fetch(`./audio/${n}.mp3?v=16`).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null)]);
 }
 export function unlockAudio() {
   if (!ctx) {
