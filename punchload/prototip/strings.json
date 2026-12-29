@@ -1104,5 +1104,22 @@
  "gear.stat.ammo": "Mermi",
  "gear.stat.per_second": "{0}/sn",
  "gear.stat.seconds": "{0} sn",
- "gear.need_gold": "{0} altın daha gerekiyor"
+ "gear.need_gold": "{0} altın daha gerekiyor",
+ "gym.tab.neighborhood": "MAHALLE",
+ "gym.tab.pro": "PRO",
+ "gym.tab.camp": "KAMP",
+ "gym.coach.today": "Antrenörün planı: {0} · bugün kazanç +%{1}",
+ "gym.coach.tag": "PLAN",
+ "gym.pick.two": "Kampta iki stat birlikte çalışılır, alttan değiştir",
+ "gym.button.auto.short": "OTOMATİK",
+ "gym.fx.power": "Yumruk hasarı",
+ "gym.fx.stamina": "Can",
+ "gym.fx.speed": "Koşu hızı",
+ "gym.fx.agility": "Atılma süresi",
+ "gym.fx.accuracy": "Silah hasarı",
+ "gym.fx.power.value": "+%{0}",
+ "gym.fx.stamina.value": "+%{0}",
+ "gym.fx.speed.value": "+%{0}",
+ "gym.fx.agility.value": "-%{0}",
+ "gym.fx.accuracy.value": "+%{0}"
 }

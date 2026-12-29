@@ -176,11 +176,6 @@ input.name{-webkit-user-select:text;user-select:text;touch-action:auto}
 .btn.reward.dis{animation:none;filter:grayscale(.6) brightness(.7)}
 @keyframes pulse{0%,100%{transform:scale(1);box-shadow:0 0 0 0 rgba(232,176,75,.55)}50%{transform:scale(1.035);box-shadow:0 0 22px 4px rgba(232,176,75,.45)}}
 /* gyms: 3D room with tabs and a stat panel */
-.gymtab{display:flex;flex-direction:column;align-items:flex-start;gap:1px;padding:7px 12px;background:rgba(10,10,12,.78);border:1px solid var(--line);border-radius:2px;min-width:118px}
-.gymtab.on{border-color:var(--action);border-bottom:2px solid var(--action)}
-.gymtab.locked{opacity:.55}
-.gympanel{background:linear-gradient(90deg,rgba(5,5,6,0),rgba(5,5,6,.78) 14%);padding:8px 0 8px 22px}
-.gymrow{height:38px;background:rgba(20,20,24,.86)}
 .chip.off{opacity:.45}
 .reward-t{color:var(--reward)}
 .drill{position:absolute;inset:0;z-index:20;touch-action:none;user-select:none;-webkit-user-select:none}
@@ -304,3 +299,21 @@ input.name{-webkit-user-select:text;user-select:text;touch-action:auto}
 .shelfcard .plock{position:absolute;right:6px;top:6px;display:flex}
 .shelfcard.locked img{filter:brightness(.4)}.shelfcard.locked .num{color:var(--muted)}
 .shelfcard:active{filter:brightness(1.25)}
+/* gyms: the room behind, tabs in the header row, numbers on the right, the five stats on a shelf */
+.gymscreen{--rar:#E1252B}
+.gymscreen:before{content:'';position:absolute;inset:0;background:linear-gradient(180deg,rgba(5,5,6,.72),transparent 22%,transparent 52%,rgba(5,5,6,.86) 88%);pointer-events:none}
+.gymtabs{left:222px}.gymtabs button{gap:6px;background:rgba(20,20,24,.86)}
+.gymname{position:absolute;left:20px;bottom:116px;right:320px;text-shadow:0 2px 10px #000;pointer-events:none}
+.gymname .h1{font-size:38px;margin-top:6px;white-space:nowrap}
+.gymname .tagchip{display:inline-block;text-shadow:none;letter-spacing:.2px;text-transform:none;font-size:12px}
+.tagchip.dim{background:rgba(20,20,24,.9);color:#c4c4cc}
+.gearpanel.gym{background:rgba(20,20,24,.93)}.gearpanel.gym .gstats{margin-top:0;gap:10px}
+.gearpanel.gym .gstat .num{font-size:28px}.gearpanel.gym .gstat .lbl{font-size:15px;letter-spacing:1.2px}.gearpanel.gym .gstat .small{margin-top:3px}
+.gearpanel.gym.two .gstat .num{font-size:23px}.gearpanel.gym>.small{margin-top:9px}
+.machine{margin-top:12px;padding-top:11px;border-top:1px solid var(--line);gap:8px}.machine .small{white-space:nowrap}.machine .chip{height:36px;padding:0 9px;gap:5px}.machine .chip.off{opacity:.5}.machine .lbl{font-size:12px}
+.pips{display:flex;gap:4px;margin-top:6px}.pips i{width:26px;height:5px;background:var(--line)}.pips i.on{background:var(--reward)}
+.gymgo{display:flex;gap:8px;margin-top:auto}.gymgo #train{flex:1 1 0;min-width:0;padding:0 12px;gap:4px}.gymgo #train .num{font-size:21px}.gymgo #auto{width:80px;flex-direction:column;gap:0;justify-content:center;padding:0}.gymgo #auto .lbl{font-size:11px;letter-spacing:.6px}
+.gymshelf .shelfcard{background:rgba(16,16,20,.92);border-color:var(--line);border-bottom:3px solid var(--line);text-align:left}
+.gymshelf .shelfcard.on{border-color:#fff;border-bottom-color:var(--action)}
+.gymshelf .big{left:10px;top:6px;bottom:auto;font-size:34px}.gymshelf .shelfcard .tagchip{left:auto;right:0}
+.gymshelf .lbl{position:absolute;left:10px;bottom:22px;font-size:13px;letter-spacing:.8px;white-space:nowrap}.gymshelf .shelfcard .small{left:10px;right:auto;bottom:5px;white-space:nowrap}
