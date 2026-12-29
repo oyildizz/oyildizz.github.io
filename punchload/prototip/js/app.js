@@ -431,8 +431,11 @@ screens.brief = ({ level }) => {
       <div class="card acc" style="padding:12px 14px"><div class="body b6">${T('brief.rule.' + rule + '.title')}</div><div class="small" style="margin-top:6px;color:var(--text);opacity:.85">${T('brief.rule.' + rule + '.body')}</div></div>
       <div class="card" style="padding:12px 14px"><div class="row gap8"><span class="pill">${T('brief.coach.mark')}</span><span class="small">${L.type === 'crowd' ? T('brief.card.wave', 1) : T('brief.card.duel')}</span></div>
         <div class="body" style="margin-top:8px">\u201c${T('brief.coach.' + coach)}\u201d</div></div>
+      ${crowd ? `<button class="boost pressable ${gunOn ? 'on' : ''}" id="boost"><span class="disc">${ic('gun')}<span class="cnt">${save.gunCharges}</span></span>
+        <span class="col"><span class="body b6">${T('brief.booster.title')}</span><span class="small">${boosterNote}</span></span><span class="tick">${gunOn ? '\u2713' : ''}</span></button>` : ''}
     </div>
-    <div class="abs col gap12" style="right:24px;top:84px;width:330px">
+    <!-- The Play button is pinned to the bottom; the details above it scroll if the screen is short. -->
+    <div class="abs col gap10 scroll" style="right:24px;top:84px;bottom:82px;width:330px">
       <div class="row gap8"><span class="lbl muted">${T('brief.difficulty.label')}</span><span class="diff ${diff} ml-auto">${T('brief.difficulty.' + diff)}</span></div>
       <div class="card" style="padding:12px 14px">${right}</div>
       <div class="row gap8"><span class="lbl muted">${T('brief.power.label')}</span><span class="num ${ready ? 'teal' : 'gold'}">${pw}</span><span class="small">${T('brief.power.recommended', L.power)}</span>
@@ -443,10 +446,8 @@ screens.brief = ({ level }) => {
         <button class="tile grow row gap8 pressable" data-go="gear" style="${crowd ? '' : 'display:none'}"><img src="./img/gear/${weapon.icon}.png" style="height:24px"><div><div class="small">${T('brief.slot.gun', gearLv(weapon.id))}</div><div class="lbl">${T('loadout.weapon.' + weapon.id + '.name')}</div></div></button>
         <div class="tile grow row gap8" style="${crowd ? 'display:none' : ''};opacity:.6">${ic('gun')}<div class="small">${T('brief.slot.gun.ring')}</div></div>
       </div>
-      ${crowd ? `<button class="boost pressable ${gunOn ? 'on' : ''}" id="boost"><span class="disc">${ic('gun')}<span class="cnt">${save.gunCharges}</span></span>
-        <span class="col"><span class="body b6">${T('brief.booster.title')}</span><span class="small">${boosterNote}</span></span><span class="tick">${gunOn ? '\u2713' : ''}</span></button>` : ''}
-      <button class="btn big" id="go"><span class="num">${T('brief.fight')}</span><span class="lbl row gap4" style="color:#fff">${ic('bolt')}1</span></button>
-    </div>`);
+    </div>
+    <button class="abs btn big" id="go" style="right:24px;bottom:14px;width:330px"><span class="num">${T('brief.fight')}</span><span class="lbl row gap4" style="color:#fff">${ic('bolt')}1</span></button>`);
   on('#back', 'click', () => go('lobby'));
   on('[data-go]', 'click', (e, el) => go(el.dataset.go));
   on('#boost', 'click', () => {
