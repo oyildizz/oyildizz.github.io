@@ -1047,33 +1047,79 @@ screens.pass = async () => {
 };
 
 // ---------- gear ----------
-screens.gear = ({ tab = 'weapon' } = {}) => {
+// Mirrors the Unity gear screen: the picked item large on a stage in its rarity colour, its level and stats with the
+// next level's gain beside it, and a shelf of four items to pick from.
+const GEAR_MAX_LEVEL = 10, GEAR_LEVEL_GAIN = 0.08;
+const gearSel = {};
+const gearCost = (lv) => 120 * lv;
+const gearIsOpen = (tab, it) => tab === 'skill' || (it.unlock || 1) <= 1 || save.maxLevel > it.unlock || (it.id === 'machine_gun' && save.owned.machine_gun);
+const gearOn = (tab) => (tab === 'weapon' ? save.weapon : tab === 'glove' ? save.glove : save.skill);
+const dec = (v) => v.toFixed(1).replace('.', ',');
+// The skill numbers of the game (SkillLevels, SkillTuning): seconds that grow with the level, or the ammo box bonus.
+const SKILL_STAT = { rage: ['gear.skill.duration', 5], wall: ['gear.skill.duration', 2], roar: ['gear.skill.stun', 2], magazine: ['gear.stat.ammo', 0] };
+function gearStats(tab, it, lv) {
+  const maxed = lv >= GEAR_MAX_LEVEL, grow = (l) => 1 + (l - 1) * GEAR_LEVEL_GAIN, top = (list, f) => Math.max(...list.map(f));
+  const same = (label, text, share) => ({ label, now: text, a: share, b: share });
+  if (tab === 'weapon') {
+    const hi = top(WEAPONS, (w) => w.dmg) * grow(GEAR_MAX_LEVEL), rate = (w) => 1 / w.rate;
+    return [
+      { label: 'gear.damage.weapon', now: dec(it.dmg * grow(lv)), next: maxed ? '' : dec(it.dmg * grow(lv + 1)), a: it.dmg * grow(lv) / hi, b: it.dmg * grow(lv + 1) / hi },
+      same('gear.stat.rate', T('gear.stat.per_second', dec(rate(it))), rate(it) / top(WEAPONS, rate)),
+      same('gear.stat.ammo', it.ammo, it.ammo / top(WEAPONS, (w) => w.ammo)),
+    ];
+  }
+  if (tab === 'glove') {
+    const hi = top(GLOVES, (g) => g.dmg) * grow(GEAR_MAX_LEVEL), pct = (v) => '%' + Math.round(v * 100);
+    return [
+      { label: 'gear.damage.fist', now: pct(it.dmg * grow(lv)), next: maxed ? '' : pct(it.dmg * grow(lv + 1)), a: it.dmg * grow(lv) / hi, b: it.dmg * grow(lv + 1) / hi },
+      same('gear.stat.speed', pct(it.speed), it.speed / top(GLOVES, (g) => g.speed)),
+      same('gear.stat.range', pct(it.reach), it.reach / top(GLOVES, (g) => g.reach)),
+    ];
+  }
+  const [label, base] = SKILL_STAT[it.id], text = (l) => (base ? T('gear.stat.seconds', dec(base * grow(l))) : '%' + Math.round(grow(l) * 100));
+  return [{ label, now: text(lv), next: maxed ? '' : text(lv + 1), a: grow(lv) / grow(GEAR_MAX_LEVEL), b: grow(lv + 1) / grow(GEAR_MAX_LEVEL) }];
+}
+screens.gear = ({ tab = 'weapon', up = false } = {}) => {
   no3d(); backdrop('plain');
-  const cost = (lv) => 120 * lv;
   const list = tab === 'weapon' ? WEAPONS : tab === 'glove' ? GLOVES : SKILLS;
-  const rows = list.map((it) => {
-    const unlockAt = it.unlock || 1;
-    const unlocked = save.maxLevel > unlockAt || unlockAt <= 1 || (it.id === 'machine_gun' && save.owned.machine_gun) || tab === 'skill';
-    const eq = (tab === 'weapon' && save.weapon === it.id) || (tab === 'glove' && save.glove === it.id) || (tab === 'skill' && save.skill === it.id);
-    const lv = gearLv(it.id), max = 10;
-    const name = tab === 'skill' ? T('card.skill.' + it.id + '.name') : T(`loadout.${tab}.${it.id}.${tab === 'glove' ? 'full_name' : 'name'}`);
-    const hint = tab === 'skill' ? T('card.skill.' + it.id + '.desc') : T(`loadout.${tab}.${it.id}.hint`);
-    const dmgLine = tab === 'skill' ? '' : T(lv >= max ? 'gear.damage.max' : 'gear.damage.next', T(tab === 'weapon' ? 'gear.damage.weapon' : 'gear.damage.fist'), (lv - 1) * 8, lv * 8);
-    return `<div class="gearrow ${eq ? 'eq' : ''}" style="${unlocked ? '' : 'opacity:.5'}"><img src="./img/gear/${it.icon}.png" alt="">
-      <div class="grow"><div class="row gap8"><span class="num" style="font-size:22px">${name}</span><span class="small">${T('gear.level', lv, max)}</span>${eq ? `<span class="lbl teal" style="font-size:11px">${T('gear.tag.equipped')}</span>` : ''}</div>
-        <div class="small" style="margin-top:2px">${unlocked ? esc(hint) : T('gear.locked.detail', name, unlockAt)}</div>${dmgLine && unlocked ? `<div class="small teal" style="margin-top:2px">${dmgLine}</div>` : ''}</div>
-      ${unlocked ? `${eq ? '' : `<button class="btn ghost sm" data-eq="${it.id}"><span class="num">${T('proto.equip')}</span></button>`}
-        <button class="btn sm ${lv >= max || save.gold < cost(lv) ? 'dis' : ''}" data-up="${it.id}"><span class="num" style="font-size:18px">${lv >= max ? T('gear.button.max') : T('gear.button.upgrade', cost(lv))}</span></button>` : `<span class="lbl muted">${T('gear.button.locked')}</span>`}
-    </div>`;
+  const it = list.find((x) => x.id === (gearSel[tab] || gearOn(tab))) || list[0];
+  const name = (x) => (tab === 'skill' ? T('card.skill.' + x.id + '.name') : T(`loadout.${tab}.${x.id}.${tab === 'glove' ? 'full_name' : 'name'}`));
+  const lv = gearLv(it.id), open = gearIsOpen(tab, it), worn = gearOn(tab) === it.id, maxed = lv >= GEAR_MAX_LEVEL, cost = gearCost(lv);
+  const desc = !open ? T('gear.unlock.after', it.unlock) : tab === 'skill' ? T('card.skill.' + it.id + '.desc') : T(`loadout.${tab}.${it.id}.role`);
+  // every item of the prototype is common; the colours of the other rarities are the game's
+  const rarity = tab === 'skill' ? '' : `<span class="tagchip rar">${T('gear.rarity.common')}</span>`;
+  const stat = (s) => `<div class="gstat"><div class="row"><span class="small">${T(s.label)}</span><span class="num ml-auto">${s.now}${s.next && open ? ` <em>\u2192</em> <b>${s.next}</b>` : ''}</span></div>
+    <div class="bar"><i style="width:${s.a * 100}%"></i>${s.next && open ? `<b style="left:${s.a * 100}%;width:${(s.b - s.a) * 100}%"></b>` : ''}</div></div>`;
+  const shelf = list.map((x) => {
+    const o = gearIsOpen(tab, x), e = gearOn(tab) === x.id;
+    return `<button class="shelfcard ${x === it ? 'on' : ''} ${o ? '' : 'locked'}" data-it="${x.id}"><img src="./img/gear/${x.icon}.png" alt="">
+      ${e ? `<span class="tagchip eq">${T('gear.tag.equipped')}</span>` : ''}${o ? '' : `<span class="plock">${ic('lock')}</span>`}
+      <span class="num">${name(x)}</span><span class="small">${o ? T('gear.level.short', gearLv(x.id)) : T('gear.unlock.short', x.unlock)}</span></button>`;
   }).join('');
   mount(`${header(T('gear.title'), wallet())}
-    <div class="abs tabs" style="left:24px;top:60px">${['weapon', 'glove', 'skill'].map((t) => `<button class="${t === tab ? 'on' : ''}" data-tab="${t}"><span class="lbl" style="font-size:12px">${T('gear.tab.' + t)}</span></button>`).join('')}</div>
-    <div class="abs col gap8 scroll" style="left:24px;right:24px;top:104px;bottom:62px">${rows}<div class="small">${T('gear.hint')}</div></div>`);
-  on('#back', 'click', () => go('lobby'));
-  wireNav();
+    <div class="geartabs">${['weapon', 'glove', 'skill'].map((t) => `<button class="${t === tab ? 'on' : ''}" data-tab="${t}"><span class="lbl">${T('gear.tab.' + t)}</span></button>`).join('')}</div>
+    <div class="gearstage ${tab === 'skill' ? 'skill' : ''}">
+      <img class="${tab === 'weapon' ? 'wide' : ''} ${open ? '' : 'dark'} ${up ? 'bump' : ''}" src="./img/gear/${it.icon}.png" alt="">
+      <div class="gtags">${rarity}${worn ? `<span class="tagchip eq">${T('gear.tag.equipped')}</span>` : ''}</div>
+      <div class="gname"><div class="h1">${name(it)}</div><div class="small">${desc}</div></div>
+      ${open && !worn ? `<button class="btn ghost center equip" id="equip"><span class="num">${T('proto.equip')}</span></button>` : ''}
+    </div>
+    <div class="gearpanel ${tab === 'skill' ? 'skill' : ''}">
+      <div class="row gap8"><span class="num">${T('gear.level', lv, GEAR_MAX_LEVEL)}</span><div class="bar lv grow"><i style="width:${lv / GEAR_MAX_LEVEL * 100}%"></i></div></div>
+      <div class="gstats">${gearStats(tab, it, lv).map(stat).join('')}</div>
+      ${!open ? `<button class="btn center dis">${ic('lock')}<span class="num">${T('gear.button.locked')}</span></button>`
+    : maxed ? `<button class="btn center dis"><span class="num">${T('gear.button.max')}</span></button>`
+      : `<button class="btn center ${save.gold < cost ? 'poor' : ''}" id="up"><span class="num">${T('gear.button.upgrade.short')}</span><span class="row gap6">${ic('coin')}<span class="num">${fmt(cost)}</span></span></button>`}
+    </div>
+    <div class="gearshelf">${shelf}</div>`, 'gearscreen');
+  on('#back', 'click', () => { for (const k of Object.keys(gearSel)) delete gearSel[k]; go('lobby'); });
   on('[data-tab]', 'click', (e, el) => go('gear', { tab: el.dataset.tab }));
-  on('[data-eq]', 'click', (e, el) => { if (tab === 'weapon') save.weapon = el.dataset.eq; else if (tab === 'glove') save.glove = el.dataset.eq; else save.skill = el.dataset.eq; persist(); go('gear', { tab }); });
-  on('[data-up]', 'click', (e, el) => { const id = el.dataset.up, lv = gearLv(id); if (save.gold < cost(lv) || lv >= 10) return; save.gold -= cost(lv); save.gearLv[id] = lv + 1; persist(); sfx.coin(); go('gear', { tab }); });
+  on('[data-it]', 'click', (e, el) => { gearSel[tab] = el.dataset.it; go('gear', { tab }); });
+  on('#equip', 'click', () => { if (tab === 'weapon') save.weapon = it.id; else if (tab === 'glove') save.glove = it.id; else save.skill = it.id; persist(); go('gear', { tab }); });
+  on('#up', 'click', () => {
+    if (save.gold < cost) { toast(T('gear.need_gold', fmt(cost - save.gold))); return; }
+    save.gold -= cost; save.gearLv[it.id] = lv + 1; persist(); sfx.coin(); go('gear', { tab, up: true });
+  });
 };
 
 // ---------- album ----------
