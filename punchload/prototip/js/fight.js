@@ -1,7 +1,7 @@
 // The fight: duel, crowd waves and the prologue final. Logic coordinates: lx = screen right, lz = into the screen.
 // World coordinates mirror x (the camera looks down +z, so screen right is -x).
-import { THREE, Ring, makeFighter, preloadBody, slowMo, view } from './engine.js';
-import { TUNE, CARDS, T, levelInfo, GLOVES, WEAPONS, OUTFITS, passLook } from './data.js';
+import { THREE, Ring, makeFighter, preloadBody, loadPicture, slowMo, view } from './engine.js';
+import { TUNE, CARDS, T, levelInfo, GLOVES, WEAPONS, OUTFITS, passLook, RIVAL_BODY, crowdLooks, lookPicture } from './data.js';
 import { sfx } from './sfx.js';
 
 const R = TUNE.rival;
@@ -23,7 +23,7 @@ export class Fight {
     this.t = 0; this.state = 'loading'; this.enemies = []; this.cards = []; this.picked = false;
     this.stats = { dmg: 0, hits: 0, swings: 0, maxCombo: 0, combo: 0, punchKo: 0, kicks: 0 };
     this.input = { x: 0, z: 0, attack: false, dash: false, kick: false };
-    this.waveIndex = 0; this.pending = [];
+    this.waveIndex = 0; this.pending = []; this.spawned = 0;
     this.excite = 0.2; this.timeScale = 1;
     this.lastBreath = null; this.lastBreathUsed = false; this.revived = false;
     this.camPos = new THREE.Vector3(0, 7, -9.5); this.camLook = new THREE.Vector3();
@@ -66,8 +66,10 @@ export class Fight {
     const I = this.info;
     if (I.type === 'crowd' || I.prologue) {
       this.waves = I.waves.map((w) => w);
-      await preloadBody('Mannequin');
-      if (I.prologue) await preloadBody(I.bossModel);
+      // Everyone who will step in is loaded now, so nobody arrives late in a wave.
+      const crowd = crowdLooks(I.city || 0);
+      const who = [...crowd.normal, ...crowd.fast, ...crowd.armored, ...(I.bossLook ? [I.bossLook] : [])];
+      await Promise.all(who.flatMap((id) => [preloadBody(RIVAL_BODY[id]), loadPicture(lookPicture(id)).catch(() => null)]));
       this.queueWave(0);
     } else {
       await this.spawnRival();
@@ -87,6 +89,7 @@ export class Fight {
   get r() { return this.ring; }
 
   makeActor(f, o) {
+    f.setBase('Mx_Idle', 1); // on guard from the first picture, the ring introduction included
     return {
       f, side: o.side, hp: o.hp, max: o.hp, speed: o.speed || 3, power: o.power || 1,
       lx: 0, lz: 0, vx: 0, vz: 0, yaw: 0, state: 'idle', st: 0, busy: 0, combo: 0, comboT: 0, queued: false,
@@ -97,7 +100,7 @@ export class Fight {
 
   async spawnRival() {
     const I = this.info;
-    const f = await makeFighter(I.rivalModel, { tint: I.rivalTint, glove: 0x1C1B22 });
+    const f = await makeFighter(I.rivalModel, { picture: I.rivalLook && lookPicture(I.rivalLook), glove: 0x1C1B22 });
     const boss = I.type === 'champion', mini = I.type === 'mini_boss';
     const hp = Math.round(I.hp * I.diff);
     const a = this.makeActor(f, { side: 'rival', hp, speed: R.speed * (boss ? 1.12 : mini ? 1.06 : 1), power: I.diff * (boss ? 1.25 : mini ? 1.12 : 1), kind: boss ? 'boss' : mini ? 'mini' : 'normal' });
@@ -122,8 +125,9 @@ export class Fight {
   async spawnCrowdEnemy(kind) {
     const I = this.info;
     const isBoss = kind === 'boss';
-    const tints = { normal: I.rivalTint || 0xD7263D, fast: 0xFF9500, armored: 0x5A5A66, boss: I.bossTint };
-    const f = await makeFighter(isBoss ? I.bossModel : 'Mannequin', { tint: isBoss ? I.bossTint : tints[kind], glove: 0x1C1B22 });
+    const looks = isBoss ? [I.bossLook] : crowdLooks(I.city || 0)[kind];
+    const look = looks[this.spawned++ % looks.length];
+    const f = await makeFighter(RIVAL_BODY[look], { picture: lookPicture(look), glove: isBoss ? 0x8E1418 : 0x1C1B22 });
     const base = (I.prologue ? 66 : I.hp) * I.diff;
     const hp = Math.round(isBoss ? I.bossHp : kind === 'armored' ? base * 1.8 : kind === 'fast' ? base * 0.8 : base);
     const a = this.makeActor(f, { side: 'rival', hp, kind, speed: R.speed * (kind === 'fast' ? 1.45 : kind === 'armored' ? 0.8 : 0.95) * (isBoss ? 1.2 : 1), power: I.diff * (kind === 'armored' ? 1.2 : 0.8) * (isBoss ? 1.6 : 1) });
@@ -830,8 +834,8 @@ function dist2(ax, az, bx, bz) { const dx = ax - bx, dz = az - bz; return dx * d
 
 function prologueInfo() {
   return {
-    n: 40, league: 0, stage: 10, type: 'crowd', prologue: true, diff: 1, rivalTint: 0x8E1418,
+    n: 40, league: 0, stage: 10, type: 'crowd', prologue: true, diff: 1,
     waves: [{ normal: 6, fast: 3, armored: 0 }, { normal: 5, fast: 0, armored: 3 }, { normal: 0, fast: 0, armored: 0, boss: true }],
-    bossModel: 'Mannequin', bossTint: 0x1B1B22, bossName: T('rival.boss.5'), bossHp: 260, rivalName: T('rival.boss.5'),
+    bossLook: 'Kerem', bossName: T('rival.boss.5'), bossHp: 260, rivalName: T('rival.boss.5'),
   };
 }
