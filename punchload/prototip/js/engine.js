@@ -52,14 +52,17 @@ const gltfLoader = new GLTFLoader(manager);
 const objLoader = new OBJLoader(manager);
 const texLoader = new THREE.TextureLoader(manager);
 const cache = new Map();
-export function loadGLB(url) {
-  if (!cache.has(url)) cache.set(url, new Promise((res, rej) => gltfLoader.load(url, res, undefined, rej)));
+// A dropped connection is tried twice more, and a file that never came is asked for again next time.
+function fetched(loader, url) {
+  if (!cache.has(url)) {
+    const once = () => new Promise((res, rej) => loader.load(url, res, undefined, rej));
+    const again = (ms) => () => new Promise((r) => setTimeout(r, ms)).then(once);
+    cache.set(url, once().catch(again(400)).catch(again(1500)).catch((e) => { cache.delete(url); throw e; }));
+  }
   return cache.get(url);
 }
-export function loadOBJ(url) {
-  if (!cache.has(url)) cache.set(url, new Promise((res, rej) => objLoader.load(url, res, undefined, rej)));
-  return cache.get(url);
-}
+export const loadGLB = (url) => fetched(gltfLoader, url);
+export const loadOBJ = (url) => fetched(objLoader, url);
 export function loadTex(url, srgb = true, repeat = 1) {
   const key = url + '|' + repeat;
   if (!cache.has(key)) cache.set(key, new Promise((res) => texLoader.load(url, (t) => {
@@ -157,7 +160,7 @@ export function loadPicture(url) {
   if (!pictures.has(url)) pictures.set(url, new THREE.TextureLoader().loadAsync(url).then((t) => {
     t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4;
     return t;
-  }));
+  }).catch((e) => { pictures.delete(url); throw e; }));
   return pictures.get(url);
 }
 
@@ -506,6 +509,13 @@ export class Showcase {
     this.camera.lookAt(this.look);
     for (const f of this.group) f.update(dt);
   }
+}
+
+// Draws a scene once out of sight, so its shaders and pictures are ready before the player sees it.
+export function drawHidden(scene, camera) {
+  canvas.style.visibility = 'hidden';
+  renderer.render(scene, camera); renderer.clear();
+  requestAnimationFrame(() => { canvas.style.visibility = ''; });
 }
 
 // ---------- ring ----------

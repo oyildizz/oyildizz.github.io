@@ -1,6 +1,6 @@
 // The fight: duel, crowd waves and the prologue final. Logic coordinates: lx = screen right, lz = into the screen.
 // World coordinates mirror x (the camera looks down +z, so screen right is -x).
-import { THREE, Ring, FaceOff, makeFighter, preloadBody, loadPicture, slowMo, view } from './engine.js';
+import { THREE, Ring, FaceOff, facePicture, drawHidden, makeFighter, preloadBody, loadPicture, slowMo, view } from './engine.js';
 import { TUNE, punchPower, playerHealth, rivalHealth, CARDS, T, levelInfo, GLOVES, WEAPONS, passLook, RIVAL_BODY, crowdLooks, lookPicture } from './data.js';
 import { sfx } from './sfx.js';
 
@@ -13,6 +13,20 @@ const FACE_TIME = 2.3; // seconds of the face-off picture
 let faceOff = null;
 let ring = null;
 export function getRing() { if (!ring) ring = new Ring(); return ring; }
+let warmed = null; // kept: throwing it away would throw its shaders away too
+// Everything a first fight would otherwise prepare while the player waits, one piece at a time.
+export async function warmUp(model, opts, others) {
+  const r = getRing(), breath = () => new Promise((res) => setTimeout(res, 30));
+  await r.build();
+  const f = warmed = await makeFighter(model, opts);
+  faceOff = faceOff || new FaceOff();
+  for (const [scene, camera] of [[r.scene, r.camera], [faceOff.scene, faceOff.camera], ...others]) {
+    camera.position.set(0, 1.4, -5); camera.lookAt(0, 1.2, 0);
+    scene.add(f.root); drawHidden(scene, camera); f.root.removeFromParent();
+    await breath();
+  }
+  facePicture(f);
+}
 
 // Crowd fights carry the gun only when the player took the gun booster on the brief.
 const gunTakenOf = (o) => o.gunTaken !== false;
@@ -83,7 +97,7 @@ export class Fight {
       foes = await Promise.all([c.normal[0], c.fast[0], c.armored[0]].map((id) => makeFighter(RIVAL_BODY[id], { picture: lookPicture(id), glove: 0x1C1B22 })));
       foes.forEach((f, i) => { f.setBase('Mx_Idle', 1); f.update(i * 0.8); });
     }
-    if (this.gone) { foes.forEach((f) => f.dispose()); return; }
+    if (this.gone) { foes.forEach((f) => f.dispose()); this.dispose(); return; }
     r.activate((dt, rdt) => this.update(dt, rdt));
     this.placeCamera(true);
     this.state = 'intro'; this.t = 0;

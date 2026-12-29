@@ -4,7 +4,7 @@ import {
   TUNE, PASS_TIERS, PASS_POINTS_PER_TIER, passReward, passLook, outfitColors, seasonSet, isCosmetic, OUTFIT_TIERS, SEASON_MAIN, HIT_TINTS, ALBUM_KEYS, MOODS, MOOD_GOLD, MOOD_GEMS, SURPRISE_GEMS, GYM_STATS, DAILY, CARDS, crowdLooks, RIVAL_BODY, lookPicture,
 } from './data.js';
 import { THREE, startLoop, facePicture, loadCore, manager, Showcase, partsOf, view, renderer, preloadBody, loadRingAssets } from './engine.js';
-import { Fight, getRing } from './fight.js';
+import { Fight, warmUp } from './fight.js';
 import { sfx, unlockAudio, setSound, setMusic, playMusic, fetchSounds, soundState } from './sfx.js';
 import * as story from './story.js';
 import { isTurned, turn, pointer } from './stage.js';
@@ -177,6 +177,7 @@ async function showFoes(L) {
   show.framing(L.type === 'crowd' ? 'crowd' : 'brief', (left + right) / 2 / S.W); show.activate();
 }
 async function showFighter(frame = 'lobby', tryVariant = -1) {
+  const screen = current;
   const look = passLook(save, tryVariant);
   const key = save.model + '|' + JSON.stringify(save.paint) + '|' + save.glove + '|' + JSON.stringify(look);
   if (key !== showKey) {
@@ -185,6 +186,7 @@ async function showFighter(frame = 'lobby', tryVariant = -1) {
     await show.setFighter(save.model, { paint: save.paint, glove: look ? look.glove : null, gearTint: !!look, gear: glove.icon,
       robe: look && look.robe, trim: look && look.trim, band: look && look.band, robeOn: true });
   } else if (show.fighter) { show.fighter.release(0.2); show.fighter.setBase('Mx_Idle'); }
+  if (current !== screen) return; // the player went on while the fighter was loading
   show.framing(frame);
   show.activate();
 }
@@ -246,6 +248,10 @@ function firstTouch() {
 const TOUCHES = ['touchend', 'pointerup', 'click', 'keydown'];
 for (const n of TOUCHES) document.addEventListener(n, firstTouch, true);
 
+const BOOT_TIME = 2600;
+// A picture that is loaded and unpacked, kept so a screen that uses it never opens without it.
+const kept = [];
+const picture = (url) => { const i = new Image(); i.src = url; kept.push(i); return i.decode().catch(() => null); };
 screens.boot = async () => {
   bg.innerHTML = '<div class="bd-boot"></div><div class="bd-boot-s"></div>'; no3d();
   mount(`<div class="abs col boot">
@@ -253,16 +259,29 @@ screens.boot = async () => {
     <div class="lbl boot-tag" id="tag">&nbsp;</div></div>
     <div class="abs boot-bar"><div class="row"><span class="small" id="step">&nbsp;</span><span class="small ml-auto tab" id="pct"></span></div><div class="bar"><i id="pb" style="width:0%"></i></div></div>`);
   const pb = $('#pb'), step = $('#step'), pct = $('#pct');
-  let shown = 0;
-  manager.onProgress = (url, a, b) => { shown = Math.max(shown, a / Math.max(b, 1)); pb.style.width = Math.round(shown * 100) + '%'; pct.textContent = T('boot.percent', Math.round(shown * 100)); };
+  // The picture stays long enough to be seen, however fast the phone is; the bar fills along with it.
+  await Promise.race([picture('./img/boot.jpg'), sleep(1500)]);
+  const since = performance.now();
+  let loaded = 0, shown = 0, named = false;
+  manager.onProgress = (url, a, b) => { loaded = Math.max(loaded, Math.min(0.95, a / Math.max(b, 1))); };
+  const tick = setInterval(() => {
+    shown = Math.max(shown, Math.min(loaded, (performance.now() - since) / BOOT_TIME));
+    pb.style.width = Math.round(shown * 100) + '%'; if (named) pct.textContent = T('boot.percent', Math.round(shown * 100));
+  }, 60);
   await Promise.all([loadStrings(), fetch('./img/map/routes.json?v=1').then((r) => r.json()).then((r) => { ROUTES = r; })]);
-  $('#tag').textContent = T('boot.tagline');
+  named = true; $('#tag').textContent = T('boot.tagline');
   step.textContent = T('boot.step.save');
   step.textContent = T('boot.step.world');
   fetchSounds();
   await loadCore();
   await Promise.all([preloadBody(save.model), preloadBody('FighterA'), loadRingAssets(), preloadBody('Referee'), preloadBody('Coach')]);
-  await getRing().build();
+  await picture('./img/arena.jpg');
+  // A phone that can't prepare ahead just does it when the fight opens.
+  const worn = GLOVES.find((g) => g.id === save.glove) || GLOVES[0];
+  await warmUp(save.model, { paint: save.paint, gear: worn.icon }, [[show.scene, show.camera]]).catch((e) => console.warn(e));
+  loaded = 1;
+  await sleep(Math.max(0, BOOT_TIME - (performance.now() - since)));
+  clearInterval(tick); manager.onProgress = undefined;
   pb.style.width = '100%'; pct.textContent = T('boot.percent', 100); step.textContent = T('boot.step.ready');
   if (!save.prologueDone) go('prologue');
   else if (!save.charDone) go('character', { first: true });
@@ -628,8 +647,20 @@ screens.fight = async ({ level, prologue, gunTaken }) => {
       if (r.won) winLevel(level, r); else loseLevel(level, r);
     },
   });
-  window.__fight = fight; hud.attach(fight);
-  try { await fight.start(); } catch (e) { console.error(e); toast(String(e && e.message || e)); }
+  const mine = window.__fight = fight; hud.attach(fight);
+  no3d(); hud.waiting(fight.info);
+  await new Promise((res) => { requestAnimationFrame(() => setTimeout(res, 30)); setTimeout(res, 200); }); // the picture is drawn before the heavy work starts
+  try { await fight.start(); } catch (e) {
+    console.error(e);
+    if (mine.gone) return;
+    hud.detach(); mine.dispose();
+    modal(`<div class="h2">${T('boot.error.no_connection.title')}</div><div class="body muted" style="margin-top:8px;max-width:420px">${T('boot.error.no_connection.body')}</div>
+      <div class="row gap10" style="margin-top:16px"><button class="btn grow" id="r"><span class="num">${T('boot.button.retry')}</span></button>${prologue ? '' : `<button class="btn ghost" id="m"><span class="num">${T('game.button.menu')}</span></button>`}</div>`,
+    (m, c) => {
+      on('#r', 'click', () => { c(); go('fight', { level, prologue, gunTaken }); }, m);
+      on('#m', 'click', () => { c(); save.energy++; if (gunTaken) save.gunCharges++; persist(); go('lobby'); }, m); // nothing was fought, nothing is spent
+    });
+  }
 };
 
 class Hud {
@@ -735,28 +766,43 @@ class Hud {
     f.state = 'paused';
     modal(`<div class="h2">${T('proto.pause')}</div><div class="small" style="margin-top:6px">${T('proto.keyboard')}</div>
       <div class="row gap10" style="margin-top:16px"><button class="btn grow" id="r"><span class="num">${T('proto.resume')}</span></button><button class="btn ghost" id="m"><span class="num">${T('game.button.menu')}</span></button></div>`,
-    (m, c) => { on('#r', 'click', () => { c(); f.state = 'fight'; }, m); on('#m', 'click', () => { c(); this.detach(); go('lobby'); }, m); });
+    (m, c) => { on('#r', 'click', () => { c(); f.state = 'fight'; }, m); on('#m', 'click', () => { c(); this.quit(); }, m); });
+  }
+  // One wrong tap must not cost a fight: leaving is asked first, and the way back sits where the menu button was.
+  quit() {
+    modal(`<div class="h2">${T('proto.quit.title')}</div><div class="body muted" style="margin-top:8px;max-width:420px">${T('proto.quit.body')}</div>
+      <div class="row gap10" style="margin-top:16px"><button class="btn ghost" id="q"><span class="num">${T('proto.quit.leave')}</span></button><button class="btn grow" id="b"><span class="num">${T('proto.quit.stay')}</span></button></div>`,
+    (m, c) => { on('#b', 'click', () => { c(); this.f.state = 'fight'; }, m); on('#q', 'click', () => { c(); this.detach(); go('lobby'); }, m); });
   }
   detach() { window.removeEventListener('keydown', this.kd); window.removeEventListener('keyup', this.ku); }
+  // From the tap until the fighters are ready: who fights whom, never an empty screen.
+  waiting(I) {
+    document.getElementById('hud').style.visibility = 'hidden';
+    if (I.prologue) return;
+    this.versus(I);
+    this.vs.insertAdjacentHTML('beforeend', '<div class="vs-wait"><i></i></div>');
+  }
+  versus(I) {
+    const crowd = I.type === 'crowd', rn = crowd ? T('brief.rule.crowd.title').replace(/^[^:]*: /, '') : I.rivalName;
+    const kick = I.type === 'champion' ? T('game.rival.champion') : I.type === 'mini_boss' ? T('game.rival.mini_boss') : crowd ? T('lobby.waves', I.waves.length) : T('game.rival.kicker');
+    bg.innerHTML = '<div class="bd-arena vs-bg"></div><div class="vs-l"></div><div class="vs-r"></div>';
+    const el = this.vs = document.createElement('div'); el.className = 'vs-ui';
+    const size = (s) => (s.length > 14 ? 'long' : '');
+    el.innerHTML = `<div class="vs-top"><span class="lbl">${T('brief.title', I.n)}</span><span class="lbl muted">${T('brief.subtitle', T('league.' + I.league), I.stage, LEVELS_PER_LEAGUE)}</span></div><div class="vs-mid">VS</div>
+      <div class="vs-n l"><span class="lbl orange">${T('proto.you')}</span><span class="h1 ${size(save.nick)}">${esc(save.nick)}</span></div>
+      <div class="vs-n r"><span class="lbl red">${kick}</span><span class="h1 ${size(rn)}">${esc(rn)}</span></div>`;
+    this.fx.appendChild(el);
+  }
   // --- called by Fight ---
   onIntro(f) {
     const I = f.info;
-    const hudEl = document.getElementById('hud');
     if (I.prologue) {
+      document.getElementById('hud').style.visibility = '';
       const el = document.createElement('div'); el.className = 'abs col'; el.style.cssText = 'inset:0;align-items:center;justify-content:center;pointer-events:none;animation:ban 2.6s ease forwards';
       el.innerHTML = `<div class="lbl red">${T('game.prologue.level')}</div><div class="h1">${esc(T('fight.cinematic.title'))}</div>`;
       this.fx.appendChild(el); setTimeout(() => el.remove(), 2700);
     } else {
-      const crowd = I.type === 'crowd', rn = crowd ? T('brief.rule.crowd.title').replace(/^[^:]*: /, '') : I.rivalName;
-      const kick = I.type === 'champion' ? T('game.rival.champion') : I.type === 'mini_boss' ? T('game.rival.mini_boss') : crowd ? T('lobby.waves', I.waves.length) : T('game.rival.kicker');
-      bg.innerHTML = '<div class="bd-arena vs-bg"></div><div class="vs-l"></div><div class="vs-r"></div>';
-      hudEl.style.visibility = 'hidden';
-      const el = this.vs = document.createElement('div'); el.className = 'vs-ui';
-      const size = (s) => (s.length > 14 ? 'long' : '');
-      el.innerHTML = `<div class="vs-top"><span class="lbl">${T('brief.title', I.n)}</span><span class="lbl muted">${T('brief.subtitle', T('league.' + I.league), I.stage, LEVELS_PER_LEAGUE)}</span></div><div class="vs-mid">VS</div>
-        <div class="vs-n l"><span class="lbl orange">${T('proto.you')}</span><span class="h1 ${size(save.nick)}">${esc(save.nick)}</span></div>
-        <div class="vs-n r"><span class="lbl red">${kick}</span><span class="h1 ${size(rn)}">${esc(rn)}</span></div>`;
-      this.fx.appendChild(el);
+      this.vs.querySelector('.vs-wait').remove();
     }
     this.els.pname.textContent = I.prologue ? '' : save.nick;
     document.getElementById('pface').src = facePicture(f.player.f);
