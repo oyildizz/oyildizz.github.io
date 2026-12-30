@@ -9,7 +9,7 @@ import { sfx, unlockAudio, setSound, setMusic, playMusic, fetchSounds, soundStat
 import * as story from './story.js';
 import { isTurned, turn, pointer } from './stage.js';
 import { GymRoom } from './gymroom.js';
-import { openChest } from './chest.js';
+import { openChest, polishCard } from './chest.js';
 import { Drill, DRILL, drillFor, multiplier, GEAR_MAX, GEAR_STEP, GEAR_COST } from './drill.js';
 
 // ---------- stage scaling ----------
@@ -64,15 +64,25 @@ function fresh() {
     daily: { day: today(), prog: { clear: 0, punch_ko: 0, gym: 0 }, claimed: {} },
     pass: { season: 1, points: 0, owned: false, claimed: {} }, passGlove: false,
     set: { owned: [], worn: { outfit: -1, hit: -1, move: -1, entrance: -1 }, loopDay: '' },
-    album: {}, settings: { sound: true, stick: 'left', vibration: true },
+    album: {}, cardLv: {}, freshCards: {}, albumPaid: {}, nameStyle: -1, settings: { sound: true, stick: 'left', vibration: true },
     history: [], wins: 0, punchKo: 0, streak: 0, bestStreak: 0, fastestKo: 0, bestCombo: 0, adPass: false, owned: {},
   };
 }
+// Card polish: copies and gold give a card its next frame (silver, gold, legend). Looks only, never strength.
+const ALBUM_TIER = (i) => (i % 10 === 9 ? 'gold' : i % 10 >= 7 ? 'rare' : 'common');
+const CARD_STEPS = { common: [2, 4, 8], rare: [2, 3, 5], gold: [1, 2, 3] };
+const CARD_COST = [100, 300, 800];
+const CARD_GOLD = { common: 25, rare: 75, gold: 250 }; // for a copy the card has no use for
+const CARD_FRAME = ['#cfd6e4', '#FFC857', '#FF5A7A'];
+const CARD_NEED = (i) => CARD_STEPS[ALBUM_TIER(i)].reduce((a, b) => a + b, 0);
 let save = (() => { try { const s = JSON.parse(store.get()); if (s && s.v === 2) return upgrade(Object.assign(fresh(), s), s); } catch (e) {} return fresh(); })();
 // Saves from before the story: earlier scenes count as seen (they can be replayed in the file), the latest one plays.
 function upgrade(s, old) {
   if (old.story == null) s.story = Math.max(0, story.reached(s.maxLevel) - 1);
   if (s.model === 'Mannequin') { s.model = 'FighterA'; s.paint = { top: { orange: 0xFF9500, teal: 0x3DA89F, white: 0xE8E6EE, yellow: 0xE7C531 }[s.outfit] || 0xFF9500 }; }
+  if (!old.cardLv) { // copies past what a card can use turn into gold once
+    ALBUM_KEYS.forEach((k, i) => { s.gold += Math.max(0, (s.album[k] || 0) - 1 - CARD_NEED(i)) * CARD_GOLD[ALBUM_TIER(i)]; });
+  }
   if (s.maxLevel === 60 && s.stars[60]) { s.maxLevel = 61; if (s.level === 60) s.level = 61; } // the road used to end at 60
   return s;
 }
@@ -115,30 +125,50 @@ const CHEST_CARDS = { bronze: 1, silver: 2, gold: 3 };
 const CARD_COLOR = { common: '#C9CBD6', rare: '#8FC7E8', gold: '#E8B04B' };
 function drawCards(n) {
   const open = Math.min(4, Math.floor((save.maxLevel - 1) / 10) + 1) * 10;
-  return Array.from({ length: n }, () => {
-    const i = Math.floor(Math.random() * open), key = ALBUM_KEYS[i], isNew = !save.album[key];
-    save.album[key] = (save.album[key] || 0) + 1;
-    return { i, key, isNew };
-  });
+  return Array.from({ length: n }, () => addCard(Math.floor(Math.random() * open)));
 }
+// One card into the album. A copy fills the card's next frame; one it has no use for pays gold.
+function addCard(i) {
+  const key = ALBUM_KEYS[i], had = save.album[key] || 0, gold = had && had - 1 >= CARD_NEED(i) ? CARD_GOLD[ALBUM_TIER(i)] : 0;
+  save.album[key] = had + 1; save.gold += gold;
+  if (!had) save.freshCards[key] = 1;
+  const p = polish(i);
+  return { i, key, isNew: !had, gold, note: !had ? T('chest.card.new') : gold ? T('album.copy.gold', gold) : p.full ? T('chest.card.again') : p.ready ? T('album.copy.ready') : T('album.copy.count', p.have, p.need) };
+}
+// Where a card stands: its level, the copies in hand for the next frame and what that frame asks for.
+function polish(i) {
+  const key = ALBUM_KEYS[i], lv = save.cardLv[key] || 0, steps = CARD_STEPS[ALBUM_TIER(i)], owned = save.album[key] || 0;
+  const have = Math.max(0, owned - 1 - steps.slice(0, lv).reduce((a, b) => a + b, 0)), full = lv >= steps.length;
+  return { lv, full, have, need: full ? 0 : steps[lv], cost: full ? 0 : CARD_COST[lv], ready: !!owned && !full && have >= steps[lv] };
+}
+// Album rewards of one league: the whole set, then the whole set in each frame. Returns the first one not taken yet.
+function setGoal(t) {
+  for (let lv = 0; lv <= 3; lv++) {
+    if (save.albumPaid[t + '.' + lv]) continue;
+    const got = ALBUM_KEYS.slice(t * 10, t * 10 + 10).filter((k) => save.album[k] && (save.cardLv[k] || 0) >= lv).length;
+    return { id: t + '.' + lv, lv, got, ready: got === 10 };
+  }
+  return null;
+}
+const polishReady = () => ALBUM_KEYS.filter((k, i) => { const p = polish(i); return p.ready && save.gold >= p.cost; }).length + [0, 1, 2, 3].filter((t) => setGoal(t)?.ready).length;
 // Shows one chest opening for rewards that are already given. chests: the kinds opened together (the best one is drawn),
 // g: { gold, gems, energy }, looks: pass looks won in the same tap, pack: a store pack shown in a gold chest instead.
-function chestShow(chests, g, looks, done, pack = null) {
+function chestShow(chests, g, looks, done, pack = null, withCards = true) {
   const kind = ['gold', 'silver', 'bronze'].find((k) => chests.includes(k)) || 'gold';
-  const cards = drawCards(chests.reduce((n, k) => n + CHEST_CARDS[k], 0)); persist();
+  const cards = withCards ? drawCards(chests.reduce((n, k) => n + CHEST_CARDS[k], 0)) : []; persist();
   const pic = (n) => `<img src="./img/pass/${n}.png" alt="">`, items = [];
-  if (g.gold) items.push({ art: pic('coins'), name: '+' + fmt(g.gold), note: T('result.reward.gold'), color: '#E8B04B' });
-  if (g.gems) items.push({ art: pic('gems'), name: '+' + fmt(g.gems), note: T('result.reward.gems'), color: '#8FC7E8' });
-  if (g.energy) items.push({ art: pic('energy'), name: '+' + g.energy, note: T('chest.energy'), color: '#3DA89F' });
-  cards.sort((x, y) => y.isNew - x.isNew).slice(0, 3).reverse().forEach((c) => items.push({ art: `<img src="${cardArt(c.key)}" alt="">`, name: T('album.card.' + c.key + '.name'), note: T(c.isNew ? 'chest.card.new' : 'chest.card.again'), color: CARD_COLOR[ALBUM_TIER(c.i)], rare: c.isNew }));
+  if (g.gold) items.push({ art: pic('coins'), name: '+' + fmt(g.gold), amount: g.gold, note: T('result.reward.gold'), color: '#E8B04B' });
+  if (g.gems) items.push({ art: pic('gems'), name: '+' + fmt(g.gems), amount: g.gems, note: T('result.reward.gems'), color: '#8FC7E8' });
+  if (g.energy) items.push({ art: pic('energy'), name: '+' + g.energy, amount: g.energy, note: T('chest.energy'), color: '#3DA89F' });
+  cards.sort((x, y) => y.isNew - x.isNew).slice(0, 3).reverse().forEach((c) => items.push({ art: `<img src="${cardArt(c.key)}" alt="">`, name: T('album.card.' + c.key + '.name'), note: c.note, color: CARD_COLOR[ALBUM_TIER(c.i)], card: true, isNew: c.isNew, rare: c.isNew && ALBUM_TIER(c.i) !== 'common' }));
   if (cards.length > 3) items.push({ art: ic('album'), name: '+' + (cards.length - 3), note: T('chest.cards.more'), color: '#C9CBD6' });
   looks.slice(0, 3).forEach((r) => items.push({ art: rewardArt(r), name: rewardName(r), note: rewardKind(r), color: '#E1252B', rare: true }));
   if (looks.length > 3) items.push({ art: ic('star'), name: '+' + (looks.length - 3), note: T('chest.looks.more'), color: '#E1252B' });
   if (pack) items.push(...pack.items);
   const title = pack ? pack.title : T('gear.chest.' + kind).toLocaleUpperCase('tr') + (chests.length > 1 ? ` x${chests.length}` : '');
   openChest(ui, { kind, items, done,
-    text: { title, tap: T('chest.tap'), next: T('chest.next'), left: (n) => T('chest.left', n), all: T('chest.all'), skip: T('chest.skip'), take: T('chest.take') },
-    sounds: { land: () => sfx.block(), open: () => { sfx.whoosh(); sfx.coin(); }, item: (it) => (it.rare ? sfx.gem() : sfx.coin()), all: () => sfx.win() } });
+    text: { title, tap: T('chest.tap'), next: T('chest.next'), left: (n) => T('chest.left', n), all: T('chest.all'), skip: T('chest.skip'), take: T('chest.take'), fresh: T('album.card.new') },
+    sounds: { land: () => sfx.crackSoft(), hit: (n) => sfx.punch(n), open: () => { sfx.ko(); sfx.jackpot(); }, item: (it) => (it.rare ? sfx.rare() : it.card ? sfx.page() : sfx.coin()), charge: () => sfx.charge(), all: () => sfx.win() } });
 }
 function addXp(n) {
   save.xp += n;
@@ -248,7 +278,10 @@ function wireTop() {
 const NAV = [['gym', 'dumbbell', 'lobby.nav.gym'], ['gear', 'glove', 'lobby.nav.gear'], ['store', 'chest', 'lobby.nav.store'], ['album', 'album', 'lobby.nav.album']];
 // Game-style nav on the lobby: a row of chunky tiles bottom left, under the fighter, instead of an app tab bar.
 function nav() {
-  const badge = (id) => id === 'gear' && gearReady() ? '<i class="rail-up">\u25b2</i>' : id === 'store' && !save.owned.starter ? '<i class="rail-dot"></i>' : '';
+  const album = polishReady(), fresh = Object.keys(save.freshCards).length;
+  const badge = (id) => id === 'gear' && gearReady() ? '<i class="rail-up">\u25b2</i>' : id === 'store' && !save.owned.starter ? '<i class="rail-dot"></i>'
+    : id === 'album' && album ? `<b class="count rail-n">${album}</b>` : id === 'album' && fresh ? `<i class="rail-up">${T('album.card.new')}</i>`
+    : id === 'gym' && save.energy >= save.energyMax ? `<i class="rail-up" style="background:#3DA89F">${ic('bolt')}</i>` : '';
   return `<div class="rail">${NAV.map(([id, icon, k]) => `<a data-nav="${id}" class="rail-tile pressable ${id === 'store' ? 'rt-store' : ''}">${badge(id)}<span class="rail-ic">${ic(icon, 'l')}</span><span class="rail-lbl">${T(k)}</span></a>`).join('')}</div>`;
 }
 // Gold is enough for the next level of something the player wears.
@@ -268,7 +301,6 @@ function goldModal() {
   });
 }
 function wireNav() { on('[data-nav]', 'click', (e, el) => go(el.dataset.nav)); }
-const dailyReady = () => DAILY.some((d) => (save.daily.prog[d.id] || 0) >= d.goal && !save.daily.claimed[d.id]);
 function header(title, extra = '') {
   return `<div class="hdr"><button class="iconbtn" id="back">${ic('back')}</button><div class="h2">${title}</div><div class="ml-auto row gap14">${extra}</div></div>`;
 }
@@ -427,6 +459,7 @@ screens.lobby = async () => {
   const best = save.stars[save.level] || 0;
   const done = DAILY.filter((d) => (save.daily.prog[d.id] || 0) >= d.goal).length;
   const tier = Math.floor(save.pass.points / PASS_POINTS_PER_TIER);
+  const passN = passWaiting(), taskN = DAILY.filter((d) => (save.daily.prog[d.id] || 0) >= d.goal && !save.daily.claimed[d.id]).length;
   const rivalLine = L.type === 'crowd' ? T('lobby.waves', L.waves.length) : esc(L.rivalName);
   const tag = L.type === 'champion' ? `<span class="pill" style="background:var(--reward);color:#000">${T('game.rival.champion')}</span>` : L.type === 'mini_boss' ? `<span class="pill">${T('game.rival.mini_boss')}</span>` : '';
   mount(`${topbar()}
@@ -437,10 +470,10 @@ screens.lobby = async () => {
       <div class="row gap8 lb-rival"><span class="body muted">${T('lobby.rival')}</span><span class="body b6 nm">${rivalLine}</span>${tag}<span class="ml-auto">${starsHtml(best)}</span></div>
       <div style="margin-top:16px"><button class="btn big" id="fight" style="width:320px"><span class="num">${T('lobby.fight.button')}</span><span class="lbl row gap4" style="color:#fff;letter-spacing:.5px">${ic('bolt')}1</span></button></div>
       <div class="row gap10" style="margin-top:10px">
-        <div class="card acc grow pressable" id="daily" style="height:68px;padding:8px 12px"><div class="row"><span class="lbl muted">${T('hud.tasks.title').split(' ')[0]}</span>${dailyReady() ? '<span class="pill ml-auto">!</span>' : ''}</div>
-          <div class="body b6" style="margin-top:4px">${done}/${DAILY.length}</div><div class="bar" style="margin-top:8px"><i style="width:${(done / DAILY.length) * 100}%"></i></div></div>
-        <div class="card acc grow pressable" id="pass" style="height:68px;padding:8px 12px"><div class="row"><span class="lbl muted">${T('pass.screen.title')}</span></div>
-          <div class="body b6" style="margin-top:4px">${T('pass.menu', tier, PASS_TIERS)}</div><div class="bar" style="margin-top:8px"><i style="width:${Math.round((tier / PASS_TIERS) * 100)}%;background:var(--reward)"></i></div></div>
+        <div class="card acc grow pressable ${taskN ? 'waiting' : ''}" id="daily" style="height:68px;padding:8px 12px"><div class="row"><span class="lbl muted">${T('hud.tasks.title').split(' ')[0]}</span>${taskN ? `<b class="count ml-auto">${taskN}</b>` : ''}</div>
+          <div class="body b6 ${taskN ? 'gold' : ''}" style="margin-top:4px">${taskN ? T('lobby.waiting', taskN) : `${done}/${DAILY.length}`}</div><div class="bar" style="margin-top:8px"><i style="width:${(done / DAILY.length) * 100}%"></i></div></div>
+        <div class="card acc grow pressable ${passN ? 'waiting' : ''}" id="pass" style="height:68px;padding:8px 12px"><div class="row"><span class="lbl muted">${T('pass.screen.title')}</span>${passN ? `<b class="count ml-auto">${passN}</b>` : ''}</div>
+          <div class="body b6 ${passN ? 'gold' : ''}" style="margin-top:4px;white-space:nowrap">${passN ? T('lobby.waiting', passN) : T('pass.menu', tier, PASS_TIERS)}</div><div class="bar" style="margin-top:8px"><i style="width:${Math.round((tier / PASS_TIERS) * 100)}%;background:var(--reward)"></i></div></div>
       </div>
       ${storyStrip()}
     </div>
@@ -994,7 +1027,6 @@ class Hud {
 }
 
 // ---------- after the fight ----------
-const ALBUM_TIER = (i) => (i % 10 === 9 ? 'gold' : i % 10 >= 7 ? 'rare' : 'common');
 const clock = (s) => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
 // Personal records (longest win streak, fastest knockout of a one-on-one, highest combo). Saves them and returns the
 // lines of the ones just broken; the very first value of a record is kept quietly.
@@ -1032,18 +1064,17 @@ function winLevel(level, r) {
   const xp = 30 + L.stage * 4 + L.league * 15;
   save.gold += gold; save.gems += gems; addXp(xp); addPass(40);
   save.wins++;
-  let card = null, cards = 0;
+  let card = null, cards = 0, cardNote = '';
   for (let k = night === 'card' ? 2 : Math.random() < 0.65 || L.type === 'champion' ? 1 : 0; k > 0; k--) {
     const base = Math.min(3, L.league) * 10;
     const i = L.type === 'champion' ? base + 9 : base + Math.floor(Math.random() * 9);
-    card = ALBUM_KEYS[i];
-    save.album[card] = (save.album[card] || 0) + 1; cards++;
+    const c = addCard(i); card = c.key; cardNote = c.note; cards++;
   }
   if (level === save.maxLevel) save.maxLevel = level + 1; // the island never ends
   save.level = Math.min(save.maxLevel, level + 1);
   save.history.unshift({ n: level, won: true, wave: r.wave }); save.history = save.history.slice(0, 8);
   task('clear'); persist();
-  go('result', { level, r, gold, gems, xp, card, cards, first, night, recs });
+  go('result', { level, r, gold, gems, xp, card, cards, cardNote, first, night, recs });
 }
 function loseLevel(level, r) {
   const L = r.info;
@@ -1056,7 +1087,7 @@ function loseLevel(level, r) {
   go('loss', { level, r, gold, lost, recs });
 }
 
-screens.result = async ({ level, r, gold, gems, xp, card, cards = 1, first, night, recs = [] }) => {
+screens.result = async ({ level, r, gold, gems, xp, card, cards = 1, cardNote = '', first, night, recs = [] }) => {
   backdrop('lobby');
   const L = r.info;
   let doubled = false;
@@ -1073,7 +1104,7 @@ screens.result = async ({ level, r, gold, gems, xp, card, cards = 1, first, nigh
           <div class="tile grow"><div class="row gap6 teal"><span class="lbl" style="font-size:11px">${T('proto.xp')}</span></div><div class="num" style="margin-top:4px">+${xp}</div></div>
           <div class="tile grow"><div class="row gap6" style="color:var(--gem)">${card ? ic('album') : ic('gem')}<span class="lbl" style="font-size:11px">${card ? T('proto.card') : T('result.reward.gems')}</span></div><div class="num" style="margin-top:4px">${card ? '+' + cards : '+' + gems}</div></div>
         </div>
-        ${card ? `<div class="small" style="margin-top:4px;line-height:14px">${T('album.grant.cards', cards)} \u00b7 ${T('album.card.' + card + '.name')}${gems ? ' \u00b7 +' + gems + ' ' + T('result.reward.gems') : ''}</div>` : ''}
+        ${card ? `<div class="small" style="margin-top:4px;line-height:14px">${T('album.grant.cards', cards)} \u00b7 ${T('album.card.' + card + '.name')} \u00b7 ${cardNote}${gems ? ' \u00b7 +' + gems + ' ' + T('result.reward.gems') : ''}</div>` : ''}
         <button class="btn reward ${doubled ? 'dis' : ''}" id="dbl" style="margin-top:8px">${doubled
           ? `<span class="num">${T('proto.double.done')}</span>${ic('coin')}`
           : `<span class="col" style="align-items:flex-start"><span class="num" style="font-size:22px">${T('proto.double.title')}</span><span class="small" style="color:#000;opacity:.8">${T('proto.double', fmt(gold))}</span></span><span class="adtag">\u25b6 ${T('proto.double.ad')}</span>`}</button>
@@ -1170,6 +1201,9 @@ screens.store = ({ tab = 'featured' } = {}) => {
 // Mirrors the Unity pass screen: a showcase with the season gloves on top, and the 30 tiers as one road under it,
 // the free lane above the tier line and the black and gold premium lane below it.
 let passTry = -1, passScroll = null;
+// Pass rewards ready to be taken: every reached tier not claimed yet, and the daily chest after the last one.
+const passClaims = () => { const list = []; for (let t = 1; t <= passTier(); t++) for (const lane of save.pass.owned ? ['free', 'paid'] : ['free']) if (!save.pass.claimed[lane + t]) list.push(lane + t); return list; };
+const passWaiting = () => passClaims().length + (save.pass.owned && passTier() >= PASS_TIERS && save.set.loopDay !== today() ? 1 : 0);
 const passTier = () => Math.min(PASS_TIERS, Math.floor(save.pass.points / PASS_POINTS_PER_TIER));
 function passSeasonName() { return T('pass.glove.' + seasonSet(save.pass.season).look); }
 function rewardName(r) {
@@ -1239,8 +1273,7 @@ screens.pass = async () => {
   const tier = passTier(), season = save.pass.season, owned = save.pass.owned, full = tier >= PASS_TIERS;
   await loadGloveArt(season);
   if (current !== 'pass') return;
-  const claimable = [];
-  for (let t = 1; t <= tier; t++) { if (!save.pass.claimed['free' + t]) claimable.push('free' + t); if (owned && !save.pass.claimed['paid' + t]) claimable.push('paid' + t); }
+  const claimable = passClaims();
   const day = today(), loopOn = owned && full, loopReady = loopOn && save.set.loopDay !== day;
 
   // the road: left edge and middle of every tier's column
@@ -1422,39 +1455,66 @@ screens.gear = ({ tab = 'weapon', up = false } = {}) => {
 
 // ---------- album ----------
 const cardArt = (k) => `./img/album/${k.slice(0, 2)}.webp`;
-screens.album = ({ tab = 0 } = {}) => {
+const stars = (lv) => (lv ? `<span class="cardstars">${'\u2605'.repeat(lv)}</span>` : '');
+// One card face; lv is its frame.
+const cardFace = (i, lv, extra = '', attr = '', cls = '') => { const k = ALBUM_KEYS[i], have = save.album[k]; return `<button class="acard ${ALBUM_TIER(i)} ${lv ? 'lv' + lv : ''} ${have ? '' : 'miss'} ${cls}" ${attr}><img src="${cardArt(k)}" alt="">${stars(lv)}<span class="acard-n">${have ? T('album.card.' + k + '.name') : '???'}</span>${extra}</button>`; };
+screens.album = ({ tab = 0, pick = null } = {}) => {
   no3d(); backdrop('plain');
   const owned = ALBUM_KEYS.filter((k) => save.album[k]).length;
   const curLeague = Math.floor((save.maxLevel - 1) / 10);
-  const keys = ALBUM_KEYS.slice(tab * 10, tab * 10 + 10);
-  const got = keys.filter((k) => save.album[k]).length;
-  let sel = Math.max(0, keys.findIndex((k) => save.album[k]));
-  // The picked card, large, with the back of the card under the portrait; a missing one keeps its secret.
+  const base = tab * 10, all = Array.from({ length: 10 }, (_, i) => base + i), fresh = { ...save.freshCards };
+  all.forEach((i) => { delete save.freshCards[ALBUM_KEYS[i]]; }); persist(); // seen now
+  const payable = (i) => { const p = polish(i); return p.ready && save.gold >= p.cost; };
+  let sel = pick ?? all.find(payable) ?? all.find((i) => polish(i).ready) ?? all.find((i) => save.album[ALBUM_KEYS[i]]) ?? base;
+  // The picked card, large, with the back of the card and its way to the next frame under the portrait.
   const big = () => {
-    const k = keys[sel], have = save.album[k], tier = ALBUM_TIER(sel);
-    return `<div class="abig ${tier} ${have ? '' : 'miss'}"><img src="${cardArt(k)}" alt=""><div class="abig-t">
-      <div class="lbl" style="font-size:11px;color:var(--rar)">${T('album.rarity.' + tier)}${have ? ` <span class="muted">· ${T('album.detail.owned', have)}</span>` : ''}</div>
+    const k = ALBUM_KEYS[sel], have = save.album[k], tier = ALBUM_TIER(sel), p = polish(sel);
+    const step = !have ? '' : p.full ? `<div class="small gold" style="margin-top:7px">${T('album.polish.full', CARD_GOLD[tier])}</div>`
+      : p.ready ? `<button class="btn ${save.gold >= p.cost ? '' : 'dis'}" id="polish"><span class="num">${T('album.polish.do')}</span><span class="row gap4 num" style="font-size:19px">${ic('coin')}${p.cost}</span></button>`
+        : `<div class="copies"><span class="small" style="white-space:nowrap">${T('album.frame.' + (p.lv + 1))}</span><div class="bar"><i style="width:${(p.have / p.need) * 100}%;background:${CARD_FRAME[p.lv]}"></i></div><span class="small tab b6">${p.have}/${p.need}</span></div>`;
+    return `<div class="abig ${tier} ${p.lv ? 'lv' + p.lv : ''} ${have ? '' : 'miss'}"><img src="${cardArt(k)}" alt="">${stars(p.lv)}<div class="abig-t">
+      <div class="lbl" style="font-size:11px;color:var(--rar)">${T('album.rarity.' + tier)}${p.lv ? ` <span style="color:${CARD_FRAME[p.lv - 1]}">\u00b7 ${T('album.frame.' + p.lv)}</span>` : ''}</div>
       <div class="h2" style="margin-top:4px;font-size:25px;line-height:25px">${have ? T('album.card.' + k + '.name') : '???'}</div>
-      <div class="small" style="margin-top:5px;color:var(--text)">${have ? T('album.card.' + k + '.story') : T('album.detail.missing')}</div></div></div>`;
+      <div class="small" style="margin-top:5px;color:var(--text)">${have ? T('album.card.' + k + '.story') : T('album.detail.missing')}</div>${step}</div></div>`;
   };
-  mount(`${header(T('album.screen.title'), `<span class="small">${T('album.total', owned, ALBUM_KEYS.length, T('album.title.album'))}</span>`)}
+  const chip = (i) => { const p = polish(i), k = ALBUM_KEYS[i]; return p.ready ? '<span class="acard-p up">\u25b2</span>' : fresh[k] ? `<span class="acard-p up">${T('album.card.new')}</span>` : save.album[k] && !p.full ? `<span class="acard-p">${p.have}/${p.need}</span>` : ''; };
+  const goal = setGoal(tab);
+  mount(`${header(T('album.screen.title'), `<span class="row gap10"><span class="row gap4 gold">${ic('coin')}<span class="num" style="font-size:20px">${fmt(save.gold)}</span></span><span class="small">${T('album.total', owned, ALBUM_KEYS.length, T('album.title.album'))}</span></span>`)}
     <div class="abs tabs" style="left:24px;top:56px">${[0, 1, 2, 3].map((i) => {
       const n = ALBUM_KEYS.slice(i * 10, i * 10 + 10).filter((k) => save.album[k]).length, locked = i > curLeague;
-      return `<button class="${i === tab ? 'on' : ''} ${locked ? 'lock' : ''}" data-tab="${i}"><span class="lbl" style="font-size:12px">${locked ? T('album.tab.locked', T('album.tab.' + i)) : T('album.tab.count', T('album.tab.' + i), n, 10)}</span></button>`;
+      const wait = setGoal(i)?.ready || Array.from({ length: 10 }, (_, j) => i * 10 + j).some(payable);
+      return `<button class="${i === tab ? 'on' : ''} ${locked ? 'lock' : ''}" data-tab="${i}" style="position:relative"><span class="lbl" style="font-size:12px">${locked ? T('album.tab.locked', T('album.tab.' + i)) : T('album.tab.count', T('album.tab.' + i), n, 10)}</span>${wait ? '<i class="rail-dot" style="top:4px;right:4px"></i>' : ''}</button>`;
     }).join('')}</div>
     <div class="abs" id="big" style="left:24px;top:100px;width:238px;bottom:14px">${big()}</div>
-    <div class="agrid">${keys.map((k, i) => {
-      const have = save.album[k];
-      return `<button class="acard ${ALBUM_TIER(i)} ${have ? '' : 'miss'} ${i === sel ? 'sel' : ''}" data-i="${i}"><img src="${cardArt(k)}" alt=""><span class="acard-n">${have ? T('album.card.' + k + '.name') : '???'}</span>${have > 1 ? `<span class="pill" style="position:absolute;top:5px;right:5px">x${have}</span>` : ''}</button>`;
-    }).join('')}</div>
-    <div class="agoal"><div class="bar" style="height:4px;width:110px"><i style="width:${got * 10}%"></i></div><span class="small">${T('album.reward.goal', T('album.title.set.' + tab))}</span></div>`);
+    <div class="agrid">${all.map((i) => cardFace(i, polish(i).lv, chip(i), `data-i="${i}"`, i === sel ? 'sel' : '')).join('')}</div>
+    <div class="agoal">${!goal ? `<span class="small gold">${T('album.reward.complete', T('album.title.set.' + tab))}</span>`
+      : goal.ready ? `<button class="btn sm goldbtn" id="setgo" style="height:30px;margin:-3px 0"><span class="num">${T('album.reward.take')}</span></button>`
+        : `<div class="bar" style="height:4px;width:90px"><i style="width:${goal.got * 10}%"></i></div><span class="small tab">${goal.got}/10</span>`}
+      ${goal ? `<span class="small" style="white-space:nowrap">${goal.lv ? T('album.reward.frame', T('album.frame.' + goal.lv)) : T('album.reward.goal', T('album.title.set.' + tab))}</span>` : ''}</div>`);
   on('#back', 'click', () => go('lobby'));
   on('[data-tab]', 'click', (e, el) => go('album', { tab: +el.dataset.tab }));
+  const wire = () => on('#polish', 'click', () => {
+    const p = polish(sel), k = ALBUM_KEYS[sel];
+    if (!p.ready) return;
+    if (save.gold < p.cost) { toast(T('album.polish.poor', p.cost - save.gold)); return; }
+    save.gold -= p.cost; save.cardLv[k] = p.lv + 1; persist();
+    polishCard(ui, { from: p.lv, to: p.lv + 1, color: CARD_FRAME[p.lv], card: (lv) => cardFace(sel, lv),
+      text: { title: T('album.frame.' + (p.lv + 1)).toLocaleUpperCase('tr'), name: T('album.card.' + k + '.name'), tap: T('album.polish.tap') },
+      sounds: { charge: () => sfx.charge(), done: () => { sfx.punch(3); sfx.win(); } }, done: () => go('album', { tab, pick: sel }) });
+  });
+  on('#setgo', 'click', () => {
+    if (!goal?.ready || save.albumPaid[goal.id]) return;
+    save.albumPaid[goal.id] = 1; if (!goal.lv) save.nameStyle = tab;
+    const g = { gold: 1500 + Math.floor(Math.random() * 1001), gems: 30 }; give(g);
+    const title = goal.lv ? null : { art: ic('star'), name: T('album.title.set.' + tab), note: T('album.reward.style'), color: '#E8B04B', rare: true };
+    chestShow(['gold'], g, [], () => go('album', { tab }), { title: T('gear.chest.gold').toLocaleUpperCase('tr'), items: title ? [title] : [] }, false); // set chests hold no cards
+  });
   on('[data-i]', 'click', (e, el) => {
     sel = +el.dataset.i;
-    ui.querySelectorAll('.acard').forEach((c, i) => c.classList.toggle('sel', i === sel));
-    $('#big').innerHTML = big();
+    ui.querySelectorAll('.agrid .acard').forEach((c) => c.classList.toggle('sel', +c.dataset.i === sel));
+    $('#big').innerHTML = big(); wire();
   });
+  wire();
 };
 
 // ---------- gym ----------
@@ -1689,7 +1749,7 @@ screens.profile = async () => {
   const punchShare = save.wins ? Math.min(100, Math.round((save.punchKo / Math.max(1, save.punchKo + save.wins * 2)) * 100)) : 50;
   mount(`${header(T('profile.title'))}
     <div class="abs col gap8" style="right:24px;top:28px;width:360px">
-      <div><div class="h2">${esc(save.nick)}</div><div class="small">Sv ${save.plevel} \u00b7 ${T('lobby.player.line', T('league.' + Math.min(LEAGUE_COUNT - 1, Math.floor((save.maxLevel - 1) / 10))), save.maxLevel)}</div></div>
+      <div><div class="row gap10"><div class="h2">${esc(save.nick)}</div>${save.nameStyle >= 0 ? `<span class="lbl gold">${T('album.title.set.' + save.nameStyle)}</span>` : ''}</div><div class="small">Sv ${save.plevel} \u00b7 ${T('lobby.player.line', T('league.' + Math.min(LEAGUE_COUNT - 1, Math.floor((save.maxLevel - 1) / 10))), save.maxLevel)}</div></div>
       <div class="lbl gold" style="margin-top:2px">${T('record.title')}</div>
       <div class="row gap8 recs">${[[save.bestStreak || '\u2013', 'record.streak'], [save.fastestKo ? clock(save.fastestKo) : '\u2013', 'record.fastest'], [save.bestCombo ? save.bestCombo + 'x' : '\u2013', 'record.combo']].map(([v, k]) => `<div class="tile grow"><div class="num gold">${v}</div><div class="small">${T(k)}</div></div>`).join('')}</div>
       <div class="lbl muted" style="margin-top:4px">${T('profile.style.title')}</div>
