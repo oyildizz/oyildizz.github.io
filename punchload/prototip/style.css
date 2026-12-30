@@ -499,3 +499,37 @@ input.name{-webkit-user-select:text;user-select:text;touch-action:auto}
 .newrec{display:flex;align-items:center;gap:8px;margin-top:8px;padding:0 10px 0 0;border:1px solid var(--reward);font:600 12px/24px Inter;white-space:nowrap;overflow:hidden}
 .newrec b{background:var(--reward);color:#0A0A0C;font:italic 800 14px/24px 'Barlow Condensed',sans-serif;letter-spacing:.6px;padding:0 8px}
 .result .newrec{margin-top:0;line-height:20px}.result .newrec b{line-height:20px}.result.hasrec{margin-top:-4px}.result.hasrec .tile{padding:5px 12px}
+.chestshow{position:absolute;inset:0;z-index:36;overflow:hidden;background:radial-gradient(ellipse 60% 90% at 34% 62%,#26262e 0%,#0c0c0f 60%,#060607 100%);animation:fadein .2s;--glow:#E8B04B;cursor:pointer}
+.chestshow.silver{--glow:#9FB4D8}.chestshow.bronze{--glow:#C98A5E}
+.cs-rays{position:absolute;left:34%;top:56%;width:900px;height:900px;margin:-450px 0 0 -450px;opacity:0;background:repeating-conic-gradient(from 0deg,var(--glow) 0 7deg,transparent 7deg 20deg);-webkit-mask:radial-gradient(circle,#000 0,transparent 62%);mask:radial-gradient(circle,#000 0,transparent 62%);transition:opacity .5s;animation:csspin 26s linear infinite}
+.chestshow.open .cs-rays{opacity:.2}.chestshow.sum .cs-rays{left:50%;top:48%;opacity:.13}
+.cs-title{position:absolute;left:0;right:0;top:16px;text-align:center;font-size:30px;line-height:32px;color:var(--glow)}
+.cs-chest{position:absolute;left:34%;top:52px;width:300px;height:300px;margin-left:-150px;opacity:0;transition:left .35s,opacity .3s,transform .35s}
+.cs-chest>i{position:absolute;inset:0;background-size:300% 200%}
+.cs-chest>b{position:absolute;left:12%;right:12%;top:20%;height:55%;background:radial-gradient(closest-side,var(--glow),transparent);opacity:0;mix-blend-mode:screen;transition:opacity .4s;pointer-events:none}
+.chestshow.open .cs-chest>b{opacity:.55}
+.chestshow.in .cs-chest{opacity:1}.chestshow.in .cs-chest>i{animation:csdrop .52s cubic-bezier(.5,0,.8,1),cswait 1.7s 1s infinite}
+.chestshow.open .cs-chest>i{animation:none}.cs-chest.bump>i{animation:csbump .28s!important}
+.chestshow.sum .cs-chest{opacity:.22;left:50%;transform:scale(1.15)}
+.cs-hint{position:absolute;left:0;right:0;bottom:14px;text-align:center;color:var(--text);animation:cspulse 1.3s infinite}
+.chestshow.sum .cs-hint{display:none}
+.cs-skip{position:absolute;right:24px;top:14px;height:40px;min-width:92px;z-index:3}.chestshow.sum .cs-skip{display:none}
+.cs-item{position:absolute;left:66%;top:62px;width:240px;margin-left:-120px;height:270px}
+.cs-card{--c:#fff;position:relative;display:flex;flex-direction:column;align-items:center;background:linear-gradient(180deg,#1d1d23,#111114);border:1px solid var(--line);border-top:3px solid var(--c);border-radius:2px;overflow:hidden;text-align:center}
+.cs-card:before{content:'';position:absolute;left:0;right:0;top:0;height:75%;background:radial-gradient(closest-side,var(--c),transparent);opacity:.28}
+.cs-art{position:relative;display:flex;align-items:center;justify-content:center}.cs-art img{max-width:100%;max-height:100%;object-fit:contain}.cs-art .ic{width:56px;height:56px;color:var(--c)}
+.cs-text{position:relative;display:flex;flex-direction:column;padding:0 8px 9px;width:100%}.cs-text .num{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cs-card.big{height:270px;animation:csfly .5s cubic-bezier(.2,1.3,.4,1)}.cs-card.big .cs-art{height:190px;width:200px;padding-top:12px}.cs-card.big .num{font-size:28px;line-height:32px;color:var(--c)}
+.cs-all{position:absolute;left:0;right:0;top:74px;bottom:86px;display:flex;align-items:center;justify-content:center;align-content:center;gap:12px;padding:0 24px}
+.cs-all .cs-card{width:136px;height:190px;animation:cspop .42s cubic-bezier(.2,1.5,.4,1) backwards}.cs-all .cs-art{width:112px;height:128px;padding-top:8px}.cs-all .num{font-size:19px;line-height:23px;color:var(--c)}
+.cs-all.many{top:52px;bottom:78px;gap:8px;flex-wrap:wrap;padding:0 40px}.cs-all.many .cs-card{width:118px;height:120px}.cs-all.many .cs-art{width:80px;height:70px;padding-top:5px}.cs-all.many .num{font-size:15px;line-height:19px}.cs-all.many .small{font-size:10px;line-height:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cs-all.many .cs-text{padding-bottom:6px}.cs-all.many .cs-art .ic{width:40px;height:40px}
+.cs-take{position:absolute;left:50%;bottom:22px;width:240px;height:50px;margin-left:-120px;animation:cspop .35s backwards}
+.cs-sparks{position:absolute;left:50%;top:52%}.cs-sparks i{position:absolute;width:6px;height:6px;background:var(--glow);animation:csspark .75s ease-out both}
+@keyframes csspin{to{transform:rotate(360deg)}}
+@keyframes csdrop{0%{transform:translateY(-340px) rotate(-7deg)}62%{transform:none}76%{transform:translateY(-20px) scale(1.02,.98)}100%{transform:none}}
+@keyframes cswait{0%,60%,100%{transform:none}66%,78%{transform:rotate(-2.5deg)}72%,84%{transform:rotate(2.5deg)}}
+@keyframes csbump{40%{transform:scale(1.05,.95)}}
+@keyframes cspulse{50%{opacity:.45}}
+@keyframes csfly{0%{transform:translate(-270px,60px) scale(.15) rotate(-20deg);opacity:0}25%{opacity:1}100%{transform:none}}
+@keyframes cspop{0%{transform:translateY(40px) scale(.3);opacity:0}100%{transform:none;opacity:1}}
+@keyframes csspark{0%{transform:rotate(var(--a)) translateX(10px);opacity:1}100%{transform:rotate(var(--a)) translateX(var(--d)) scale(.3);opacity:0}}

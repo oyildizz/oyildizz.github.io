@@ -1396,5 +1396,18 @@
  "gold.gym.locked": "Pro salon {0}. bölümden sonra açılır",
  "gold.gun": "Dövüşe silahla çık",
  "gold.gun.note": "Kafes ve kalabalık dövüşlerinden önce silah hakkı al",
- "gold.source": "Altını dövüşlerden, günlük görevlerden ve sandıklardan kazanırsın."
+ "gold.source": "Altını dövüşlerden, günlük görevlerden ve sandıklardan kazanırsın.",
+ "chest.tap": "Açmak için dokun",
+ "chest.next": "Dokun, sıradaki çıksın",
+ "chest.left": "{0} ödül kaldı",
+ "chest.all": "Dokun, hepsini gör",
+ "chest.skip": "GEÇ",
+ "chest.take": "AL",
+ "chest.energy": "Enerji",
+ "chest.card.new": "Yeni dövüşçü kartı",
+ "chest.card.again": "Dövüşçü kartı",
+ "chest.cards.more": "kart daha",
+ "chest.looks.more": "görünüm daha",
+ "chest.gun": "Yeni silah",
+ "chest.silver.body": "{0} altın · {1} dövüşçü kartı · {2} elmas"
 }

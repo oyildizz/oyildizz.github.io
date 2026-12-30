@@ -9,6 +9,7 @@ import { sfx, unlockAudio, setSound, setMusic, playMusic, fetchSounds, soundStat
 import * as story from './story.js';
 import { isTurned, turn, pointer } from './stage.js';
 import { GymRoom } from './gymroom.js';
+import { openChest } from './chest.js';
 import { Drill, DRILL, drillFor, multiplier, GEAR_MAX, GEAR_STEP, GEAR_COST } from './drill.js';
 
 // ---------- stage scaling ----------
@@ -108,6 +109,36 @@ function give(g) {
   if (g.move != null) save.set.worn.move = g.move;
   if (g.entrance != null) save.set.worn.entrance = g.entrance;
   persist();
+}
+// Album cards out of a chest (as many as in the game: bronze 1, silver 2, gold 3), from the leagues reached so far.
+const CHEST_CARDS = { bronze: 1, silver: 2, gold: 3 };
+const CARD_COLOR = { common: '#C9CBD6', rare: '#8FC7E8', gold: '#E8B04B' };
+function drawCards(n) {
+  const open = Math.min(4, Math.floor((save.maxLevel - 1) / 10) + 1) * 10;
+  return Array.from({ length: n }, () => {
+    const i = Math.floor(Math.random() * open), key = ALBUM_KEYS[i], isNew = !save.album[key];
+    save.album[key] = (save.album[key] || 0) + 1;
+    return { i, key, isNew };
+  });
+}
+// Shows one chest opening for rewards that are already given. chests: the kinds opened together (the best one is drawn),
+// g: { gold, gems, energy }, looks: pass looks won in the same tap, pack: a store pack shown in a gold chest instead.
+function chestShow(chests, g, looks, done, pack = null) {
+  const kind = ['gold', 'silver', 'bronze'].find((k) => chests.includes(k)) || 'gold';
+  const cards = drawCards(chests.reduce((n, k) => n + CHEST_CARDS[k], 0)); persist();
+  const pic = (n) => `<img src="./img/pass/${n}.png" alt="">`, items = [];
+  if (g.gold) items.push({ art: pic('coins'), name: '+' + fmt(g.gold), note: T('result.reward.gold'), color: '#E8B04B' });
+  if (g.gems) items.push({ art: pic('gems'), name: '+' + fmt(g.gems), note: T('result.reward.gems'), color: '#8FC7E8' });
+  if (g.energy) items.push({ art: pic('energy'), name: '+' + g.energy, note: T('chest.energy'), color: '#3DA89F' });
+  cards.sort((x, y) => y.isNew - x.isNew).slice(0, 3).reverse().forEach((c) => items.push({ art: `<img src="${cardArt(c.key)}" alt="">`, name: T('album.card.' + c.key + '.name'), note: T(c.isNew ? 'chest.card.new' : 'chest.card.again'), color: CARD_COLOR[ALBUM_TIER(c.i)], rare: c.isNew }));
+  if (cards.length > 3) items.push({ art: ic('album'), name: '+' + (cards.length - 3), note: T('chest.cards.more'), color: '#C9CBD6' });
+  looks.slice(0, 3).forEach((r) => items.push({ art: rewardArt(r), name: rewardName(r), note: rewardKind(r), color: '#E1252B', rare: true }));
+  if (looks.length > 3) items.push({ art: ic('star'), name: '+' + (looks.length - 3), note: T('chest.looks.more'), color: '#E1252B' });
+  if (pack) items.push(...pack.items);
+  const title = pack ? pack.title : T('gear.chest.' + kind).toLocaleUpperCase('tr') + (chests.length > 1 ? ` x${chests.length}` : '');
+  openChest(ui, { kind, items, done,
+    text: { title, tap: T('chest.tap'), next: T('chest.next'), left: (n) => T('chest.left', n), all: T('chest.all'), skip: T('chest.skip'), take: T('chest.take') },
+    sounds: { land: () => sfx.block(), open: () => { sfx.whoosh(); sfx.coin(); }, item: (it) => (it.rare ? sfx.gem() : sfx.coin()), all: () => sfx.win() } });
 }
 function addXp(n) {
   save.xp += n;
@@ -435,8 +466,9 @@ function dailyModal() {
     on('#x', 'click', c, m);
     on('[data-claim]', 'click', (e, el) => {
       save.daily.claimed[el.dataset.claim] = true; give({ gold: 100, gems: 5 }); sfx.coin();
-      if (DAILY.every((d) => save.daily.claimed[d.id])) { give({ gold: 300, gems: 15 }); toast(T('game.daily.bronze_chest')); }
-      c(); go('lobby'); dailyModal();
+      c();
+      if (DAILY.every((d) => save.daily.claimed[d.id])) { const g = { gold: 300, gems: 15 }; give(g); chestShow(['bronze'], g, [], () => go('lobby')); return; }
+      go('lobby'); dailyModal();
     }, m);
   });
   return close;
@@ -1098,7 +1130,7 @@ screens.store = ({ tab = 'featured' } = {}) => {
     const b = T(it.body);
     if (it.id === 'starter') return T(it.body, 5, 120);
     if (it.id === 'weekly') return T(it.body, 7, 2, 20);
-    if (it.id === 'silver') return T(it.body, 400, 800, 3, 2, 10);
+    if (it.id === 'silver') return T('chest.silver.body', it.give.gold, CHEST_CARDS.silver, it.give.gems);
     if (it.id === 'piggy') return T(it.body, 10, 600);
     if (it.id === 'full') return T(it.body, save.energyMax);
     if (it.id === 'gems2') return T(it.body, 12);
@@ -1119,7 +1151,12 @@ screens.store = ({ tab = 'featured' } = {}) => {
   on('[data-buy]', 'click', (e, el) => {
     const it = STORE.find((s) => s.id === el.dataset.buy);
     give(it.give);
-    if (it.id === 'starter') { save.owned.starter = true; save.owned.machine_gun = true; toast(T('store.grant.machine_gun')); }
+    if (it.id === 'silver') { chestShow(['silver'], it.give, [], () => go('store', { tab })); return; }
+    if (it.id === 'starter') { save.owned.starter = true; save.owned.machine_gun = true;
+      persist();
+      chestShow([], it.give, [], () => go('store', { tab }), { title: it.title(), items: [{ art: '<img src="./img/gear/MachineGun.png" alt="">', name: T('loadout.weapon.machine_gun.name'), note: T('chest.gun'), color: '#E1252B', rare: true }] });
+      return;
+    }
     else if (it.id === 'ad_pass') toast(T('store.grant.ad_pass'));
     else if (it.give.gems && !it.give.energy) toast(T('store.toast.gems', it.give.gems));
     else if (it.give.energy) toast(T('store.toast.energy', it.give.energy));
@@ -1271,7 +1308,14 @@ screens.pass = async () => {
   const claim = (key) => { const r = passReward(+key.slice(4), key.slice(0, 4), season); save.pass.claimed[key] = true; give(r); return r; };
   const after = (rs) => {
     if (rs.some(isCosmetic)) passTry = -1;
-    persist(); sfx.coin();
+    persist();
+    const chests = rs.filter((r) => r.chest).map((r) => r.chest);
+    if (chests.length) {
+      const sum = (k) => rs.reduce((n, r) => n + (r[k] || 0), 0);
+      chestShow(chests, { gold: sum('gold'), gems: sum('gems'), energy: sum('energy') }, rs.filter(isCosmetic), () => go('pass'));
+      return;
+    }
+    sfx.coin();
     const named = rs.find(isCosmetic) || rs.find((r) => r.chest), r = rs[0];
     toast(rs.length > 1 ? T('pass.got.many', rs.length) : named ? passGotText(named) : r.energy ? T('pass.got.energy', r.energy) : r.gems ? T('pass.got.gems', r.gems) : T('pass.got.gold', r.gold));
     go('pass');
@@ -1290,8 +1334,8 @@ screens.pass = async () => {
   on('#buy', 'click', () => { save.pass.owned = true; persist(); toast(T('pass.bought')); go('pass'); });
   on('#loop', 'click', () => {
     if (!loopReady) return;
-    save.set.loopDay = day; give({ gold: 450, gems: 10 }); persist(); sfx.coin();
-    toast(T('pass.got.chest', T('gear.chest.silver'), 450, 10)); go('pass');
+    save.set.loopDay = day; const g = { gold: 450, gems: 10 }; give(g);
+    chestShow(['silver'], g, [], () => go('pass'));
   });
   on('[data-sw]', 'click', (e, el) => {
     const v = +el.dataset.sw;
