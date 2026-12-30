@@ -1,7 +1,7 @@
 // The fight: duel, crowd waves and the prologue final. Logic coordinates: lx = screen right, lz = into the screen.
 // World coordinates mirror x (the camera looks down +z, so screen right is -x).
 import { THREE, Ring, FaceOff, facePicture, drawHidden, makeFighter, preloadBody, loadPicture, slowMo, view } from './engine.js';
-import { TUNE, punchPower, playerHealth, rivalHealth, CARDS, T, levelInfo, GLOVES, WEAPONS, passLook, RIVAL_BODY, crowdLooks, lookPicture } from './data.js';
+import { TUNE, punchPower, playerHealth, rivalHealth, CARDS, T, levelInfo, GLOVES, WEAPONS, passLook, RIVAL_BODY, crowdLooks, lookPicture, rivalType, typeLook } from './data.js';
 import { sfx } from './sfx.js';
 
 const R = TUNE.rival;
@@ -57,7 +57,7 @@ export class Fight {
     this.glove = glove; this.weapon = weapon;
     const model = pro ? 'FighterA' : s.model || 'FighterA';
     const look = pro ? null : passLook(s);
-    const p = await makeFighter(model, { paint: pro ? null : s.paint, glove: look ? look.glove : null, gearTint: !!look, gear: glove.icon, gun: weapon.icon, gunOn: false, robe: look && look.robe, trim: look && look.trim, band: look && look.band, robeOn: false });
+    const p = await makeFighter(model, { ...typeLook('boxer'), paint: pro ? null : s.paint, glove: look ? look.glove : null, gearTint: !!look, gear: glove.icon, gun: weapon.icon, gunOn: false, robe: look && look.robe, trim: look && look.trim, band: look && look.band, robeOn: false });
     const st = pro ? { stamina: 4, speed: 4, power: 4, agility: 4, accuracy: 4 } : s.stats;
     this.player = this.makeActor(p, {
       side: 'player', hp: playerHealth(st.stamina) + (pro ? 78 : 0),
@@ -94,8 +94,8 @@ export class Fight {
     let foes = this.rival ? [this.rival.f] : [];
     if (I.type === 'crowd') {
       const c = crowdLooks(I.city || 0);
-      foes = await Promise.all([c.normal[0], c.fast[0], c.armored[0]].map((id) => makeFighter(RIVAL_BODY[id], { picture: lookPicture(id), glove: 0x1C1B22 })));
-      foes.forEach((f, i) => { f.setBase('Mx_Idle', 1); f.update(i * 0.8); });
+      foes = await Promise.all([c.normal[0], c.fast[0], c.armored[0]].map((id) => makeFighter(RIVAL_BODY[id], { ...typeLook(rivalType(id)), picture: lookPicture(id), glove: 0x1C1B22 })));
+      foes.forEach((f, i) => { f.setBase('Guard', 1); f.update(i * 0.8); });
     }
     if (this.gone) { foes.forEach((f) => f.dispose()); this.dispose(); return; }
     r.activate((dt, rdt) => this.update(dt, rdt));
@@ -114,7 +114,7 @@ export class Fight {
   get r() { return this.ring; }
 
   makeActor(f, o) {
-    f.setBase('Mx_Idle', 1); // on guard from the first picture, the ring introduction included
+    f.setBase('Guard', 1); // on guard from the first picture, the ring introduction included
     return {
       f, side: o.side, hp: o.hp, max: o.hp, speed: o.speed || 3, power: o.power || 1,
       lx: 0, lz: 0, vx: 0, vz: 0, yaw: 0, state: 'idle', st: 0, busy: 0, combo: 0, comboT: 0, queued: false,
@@ -125,7 +125,7 @@ export class Fight {
 
   async spawnRival() {
     const I = this.info;
-    const f = await makeFighter(I.rivalModel, { picture: I.rivalLook && lookPicture(I.rivalLook), glove: 0x1C1B22 });
+    const f = await makeFighter(I.rivalModel, { ...typeLook(rivalType(I.rivalLook, I.rivalModel)), picture: I.rivalLook && lookPicture(I.rivalLook), glove: 0x1C1B22 });
     const boss = I.type === 'champion', mini = I.type === 'mini_boss';
     const hp = rivalHealth(I, this.save);
     const a = this.makeActor(f, { side: 'rival', hp, speed: R.speed * (boss ? 1.12 : mini ? 1.06 : 1), power: I.diff * (boss ? 1.25 : mini ? 1.12 : 1), kind: boss ? 'boss' : mini ? 'mini' : 'normal' });
@@ -152,13 +152,11 @@ export class Fight {
     const isBoss = kind === 'boss';
     const looks = isBoss ? [I.bossLook] : crowdLooks(I.city || 0)[kind];
     const look = looks[this.spawned++ % looks.length];
-    const f = await makeFighter(RIVAL_BODY[look], { picture: lookPicture(look), glove: isBoss ? 0x8E1418 : 0x1C1B22 });
+    const f = await makeFighter(RIVAL_BODY[look], { ...typeLook(rivalType(look)), picture: lookPicture(look), glove: isBoss ? 0x8E1418 : 0x1C1B22 });
     const base = (I.prologue ? 66 : I.hp) * I.diff;
     const hp = Math.round(isBoss ? I.bossHp : kind === 'armored' ? base * 1.8 : kind === 'fast' ? base * 0.8 : base);
     const a = this.makeActor(f, { side: 'rival', hp, kind, speed: R.speed * (kind === 'fast' ? 1.45 : kind === 'armored' ? 0.8 : 0.95) * (isBoss ? 1.2 : 1), power: I.diff * (kind === 'armored' ? 1.2 : 0.8) * (isBoss ? 1.6 : 1) });
     a.look = look;
-    if (kind === 'armored') f.root.scale.setScalar(1.08);
-    if (kind === 'fast') f.root.scale.setScalar(0.94);
     // Enter from the ring corners away from the player.
     const corners = [[-9.5, 5], [9.5, 5], [-9.5, -5], [9.5, -5], [0, 5.5]];
     corners.sort((c1, c2) => dist2(c2[0], c2[1], this.player.lx, this.player.lz) - dist2(c1[0], c1[1], this.player.lx, this.player.lz));
@@ -166,6 +164,7 @@ export class Fight {
     a.lx = c[0]; a.lz = c[1]; a.entering = 0.6;
     a.ai = { s: 'approach', t: rand(0, 0.5), plan: [], dashCd: 3 };
     a.adv = isBoss;
+    f.setBase('Guard', 1, 0); f.root.position.set(wx(a.lx), 0, a.lz); f.update(0.001); // in the picture for the first time already on guard
     this.r.scene.add(f.root);
     this.enemies.push(a);
     if (isBoss) { this.rival = a; this.ui.bossIn(a, I.bossName); }
@@ -190,7 +189,7 @@ export class Fight {
       if (this.t > 2.6) this.go();
       return;
     }
-    if (this.state === 'cards' || this.state === 'paused' || this.state === 'revive') { this.animate(0); this.placeCamera(false, rdt); return; }
+    if (this.state === 'cards' || this.state === 'paused' || this.state === 'revive') { this.animate(0); if (this.state === 'revive') this.player.f.update(rdt); this.placeCamera(false, rdt); return; } // the fallen body still comes to rest
     if (this.state === 'fight') {
       this.clock += rdt; // real fight time: pauses and skill cards do not count
       this.playerUpdate(dt);
@@ -243,23 +242,33 @@ export class Fight {
     for (const e of this.enemies) e.f.face(Math.atan2(wx(this.player.lx - e.lx), this.player.lz - e.lz));
   }
 
-  // Close behind the player, wide enough to hold the nearest rival; a crowd gets a little more room.
-  camGoal(out) {
+  // Beside the two fighters rather than behind the player, so every punch and its landing can be seen. The camera turns
+  // slowly with the fight but always looks into the hall; the stick follows it (see playerUpdate).
+  camGoal(out, dt = 0) {
     const P = this.player, t = this.nearestEnemy(P, 99), crowd = this.enemies.length > 1 || this.pending.length > 0;
     let dx = 0, dz = 0;
     if (t) { dx = t.lx - P.lx; dz = t.lz - P.lz; }
-    const d = Math.min(8, Math.hypot(dx, dz)), k = 0.45 * Math.min(1, 7 / Math.max(7, Math.hypot(dx, dz)));
+    const d = Math.min(8, Math.hypot(dx, dz)), k = 0.5 * Math.min(1, 7 / Math.max(7, Math.hypot(dx, dz)));
     this.focus = this.focus || new THREE.Vector3();
-    this.focus.set(wx(P.lx + dx * k), 1.05, P.lz + dz * k);
-    const back = (crowd ? 4.7 : 3.1) + d * 0.42, up = (crowd ? 3.0 : 1.85) + d * 0.24;
-    this.focus.x -= 0.3; // a little over the shoulder, so the player does not cover the rival
-    return out.set(this.focus.x - 1.25, up, this.focus.z - back);
+    this.focus.set(wx(P.lx + dx * k), 0.98, P.lz + dz * k);
+    if (this.camTurn === undefined) this.camTurn = -0.7;
+    if (t && d > 0.4) {
+      const line = Math.atan2(dx, dz), most = crowd ? 0.4 : 0.8;
+      let want = this.camTurn, gap = 9;
+      for (const side of [-Math.PI / 2, Math.PI / 2]) {
+        const a = Math.atan2(Math.sin(line + side), Math.cos(line + side)), c = Math.abs(a) > Math.PI / 2 + 0.3 ? Math.sign(a) * most : clamp(a, -most, most);
+        const g = Math.abs(c - this.camTurn) + Math.abs(a - c) * 0.25; if (g < gap) { gap = g; want = c; }
+      }
+      this.camTurn += clamp(want - this.camTurn, -1, 1) * (1 - Math.exp(-1.6 * dt));
+    }
+    const back = (crowd ? 4.7 : 2.85) + d * 0.42, up = (crowd ? 2.7 : 1.5) + d * 0.16;
+    return out.set(this.focus.x + Math.sin(this.camTurn) * back, up, this.focus.z - Math.cos(this.camTurn) * back);
   }
 
   placeCamera(instant, dt = 0.016) {
     const P = this.player;
     if (!P) return;
-    const goal = this.camGoal(this.tmp), look = this.lookTmp || (this.lookTmp = new THREE.Vector3());
+    const goal = this.camGoal(this.tmp, instant ? 0 : dt), look = this.lookTmp || (this.lookTmp = new THREE.Vector3());
     look.copy(this.focus);
     if (this.state === 'won' || this.state === 'fall') {
       // Close shot on the winner (or the falling player).
@@ -303,7 +312,9 @@ export class Fight {
       this.bound(P);
       return;
     }
-    const mx = inp.x, mz = inp.z, mag = Math.hypot(mx, mz);
+    const cs = Math.cos(this.camTurn || 0), sn = Math.sin(this.camTurn || 0); // the stick is read as the camera sees it
+    const mx = inp.x * cs + inp.z * sn, mz = inp.z * cs - inp.x * sn, mag = Math.hypot(mx, mz);
+    this.stepIn(P, dt);
     const target = this.nearestEnemy(P, 12);
     // Facing: toward the nearest enemy when close or attacking, otherwise toward the move.
     if (inp.dash && P.dashCd <= 0 && !this.mods.noDash) {
@@ -314,7 +325,6 @@ export class Fight {
       P.dashDir = [dx / l, dz / l]; P.dashT = TUNE.dash.time; P.iframes = TUNE.dash.iframes;
       P.dashCd = TUNE.dash.cooldown * (this.mods.lightStep ? 0.7 : 1) * (1 - (this.info.prologue ? 4 : this.save.stats.agility) * 0.015);
       P.dashStrike = this.mods.dashStrike ? 0.9 : 0;
-      f.oneShot('Mx_DodgeRight', { from: 0.15, speed: 2.2, hold: 0.32, fade: 0.04 });
       this.faceDir(P, P.dashDir[0], P.dashDir[1]);
       sfx.whoosh();
       if (P.contact) P.contact = null;
@@ -326,6 +336,7 @@ export class Fight {
         P.kickCd = TUNE.kick.cooldown; P.busy = TUNE.kick.contact + TUNE.kick.stay * 0.8;
         if (target) this.faceTo(P, target, true);
         f.strike('Mx_Kick', TUNE.kick.contact, TUNE.kick.stay);
+        if (target) this.closeIn(P, target, TUNE.kick.contact, 'K', 'body', TUNE.closeKick, TUNE.step);
         P.contact = { type: 'kick' }; P.contactAt = this.t + TUNE.kick.contact;
         this.ui.cooldown('kick', TUNE.kick.cooldown);
       }
@@ -340,6 +351,7 @@ export class Fight {
           const p = TUNE.punch[P.combo % maxCombo];
           const spd = this.glove.speed;
           f.strike(p.clip, p.contact / spd, p.stay / spd);
+          this.closeIn(P, target, p.contact / spd, p.limb, p.kind, TUNE.closeTo, TUNE.step);
           P.busy = (p.contact + p.stay * 0.55) / spd + (P.combo % maxCombo === 3 ? TUNE.comboRecover : 0);
           P.contact = { type: 'punch', p, idx: P.combo % maxCombo }; P.contactAt = this.t + p.contact / spd;
           P.combo++; P.comboT = TUNE.comboWindow;
@@ -366,7 +378,46 @@ export class Fight {
       if (target && dist2(target.lx, target.lz, P.lx, P.lz) < 30) this.faceTo(P, target);
       else if (mag > 0.15) this.faceDir(P, mx, mz);
     }
-    f.setBase('Mx_Idle', mag > 0.15 ? 1.5 : 1);
+    f.setBase('Guard', 1);
+    f.motion.woozy = this.lastBreath ? 0.8 : P.hp < P.max * 0.22 ? 0.3 : 0;
+  }
+
+  // A strike starts with a step: the feet carry the body to punching distance and the glove is led onto the target.
+  closeIn(a, b, time, limb, kind, want, most) {
+    const dx = b.lx - a.lx, dz = b.lz - a.lz, d = Math.hypot(dx, dz) || 1, go = clamp(d - want, 0, most);
+    a.step = go > 0.02 ? { t: time * 0.92, vx: dx / d * go / (time * 0.92), vz: dz / d * go / (time * 0.92) } : null;
+    if (d - go > want + 0.75) return;
+    const v = new THREE.Vector3(), bone = b.f.bones[kind === 'body' ? 'DEF-spine002' : 'DEF-head'];
+    a.f.motion.strikeAt(limb, time, () => {
+      bone.getWorldPosition(v); if (kind !== 'body') v.y += kind === 'up' ? -0.02 : 0.05;
+      const ux = a.f.root.position.x - v.x, uz = a.f.root.position.z - v.z, l = Math.hypot(ux, uz) || 1, off = b.guard ? 0.26 : kind === 'body' ? 0.13 : 0.08;
+      v.x += ux / l * off; v.z += uz / l * off;
+      return v;
+    }, kind);
+  }
+  stepIn(a, dt) {
+    const s = a.step; if (!s) return;
+    const h = Math.min(dt, s.t); a.lx += s.vx * h; a.lz += s.vz * h; s.t -= dt; if (s.t <= 0) a.step = null;
+    this.bound(a);
+  }
+  // The body's answer to a blow, whatever the head was doing: from `a` onto `b`.
+  blow(a, b, kind, power, idx = 0) {
+    const d = new THREE.Vector3(b.f.root.position.x - a.f.root.position.x, 0, b.f.root.position.z - a.f.root.position.z);
+    if (d.lengthSq() < 1e-4) d.set(0, 0, 1);
+    b.f.motion.blow(d, power, kind, idx % 2 ? -1 : 1);
+    return d.normalize();
+  }
+  // Sweat flying off the point of contact, the way the punch went.
+  sweat(e, dir, n) {
+    const at = new THREE.Vector3(); e.f.bones['DEF-head'].getWorldPosition(at); at.y += 0.05;
+    this.fx = this.fx || []; this.drop = this.drop || new THREE.SphereGeometry(0.014, 5, 4);
+    for (let i = 0; i < n; i++) {
+      const o = new THREE.Mesh(this.drop.clone(), new THREE.MeshBasicMaterial({ color: 0xdfe9ff, transparent: true, opacity: 0.85, depthWrite: false }));
+      o.position.copy(at); o.scale.setScalar(rand(0.5, 1.3));
+      const v = new THREE.Vector3(dir.x * rand(1, 3.4) + rand(-1, 1), rand(0.4, 2.4), dir.z * rand(1, 3.4) + rand(-1, 1));
+      this.r.scene.add(o); let last = 0; const life = rand(0.3, 0.5);
+      this.fx.push({ o, t: 0, life, upd: (m, k) => { const h = (k - last) * life; last = k; v.y -= 9 * h; m.position.addScaledVector(v, h); m.material.opacity = 0.85 * (1 - k * k); } });
+    }
   }
 
   faceDir(a, dx, dz) { a.yawL = Math.atan2(dx, dz); a.f.face(Math.atan2(wx(dx), dz)); }
@@ -507,16 +558,19 @@ export class Fight {
     e.hp -= dmg; this.stats.dmg += dmg;
     this.ui.float(e, '-' + dmg, src === 'shot' ? 'out gold' : idx === 3 ? 'out big' : 'out');
     this.ui.spark(e, src === 'shot');
-    if (src !== 'shot' && (idx === 3 || src === 'kick')) slowMo(0.2, 0.06);
+    const heavy = src === 'kick' || idx === 3, kind = src === 'kick' ? 'body' : src === 'shot' ? 'straight' : TUNE.punch[idx].kind;
+    const dir = this.blow(this.player, e, kind, (src === 'shot' ? 0.35 : [0.8, 1, 1.15, 1.35][idx] || 1) * (e.guard ? 0.35 : 1) / (e.f.tall > 1.03 ? 1.15 : 1), idx);
+    // The picture stops for a blink while the glove is in: the blow gets its weight.
+    if (src !== 'shot' && !e.guard) { slowMo(0.03, heavy ? 0.1 : idx === 2 ? 0.075 : 0.045); if (src !== 'kick') this.sweat(e, dir, heavy ? 12 : 5); }
+    e.lastBlow = { dir, power: heavy ? 1.35 : idx === 2 ? 1.1 : src === 'shot' ? 0.7 : 0.85, up: idx === 3 && src === 'punch' ? 1 : 0.15 };
     this.excite = Math.min(1, this.excite + 0.06);
     if (e.hp <= 0) { this.knockout(e, src); return; }
     if (!e.guard && e.state !== 'strike') {
-      const clip = src === 'kick' ? 'Mx_HitBody' : idx % 2 ? 'Mx_HitHeadStraight' : 'Mx_HitHeadLeft';
       const committed = e.ai && (e.ai.s === 'windup' || e.ai.s === 'strike');
       if (e.ai) this.stagger(e, src);
       // A committed attacker only flashes, so its telegraphed swing keeps playing.
       if (committed) e.f.flash = 0.1;
-      else e.f.hit(clip, idx === 3);
+      else { e.f.flash = 0.12; if (!e.guard) e.f.release(0.08); if (src === 'punch') this.push(e, dir.x * -1, dir.z, 0.12 + idx * 0.05); }
     } else { e.f.flash = 0.08; if (e.ai && e.guard && src !== 'kick') this.stagger(e, src); }
   }
 
@@ -545,7 +599,7 @@ export class Fight {
 
   knockout(e, src) {
     e.dead = true; e.hp = 0; e.contact = null; e.guard = false;
-    e.f.ko();
+    { const b = e.lastBlow || { dir: new THREE.Vector3(0, 0, 1), power: 1, up: 0.2 }, v = b.dir.clone().multiplyScalar(2.6 * b.power); v.lift = 2 * b.up; e.f.ko(v); }
     if (src !== 'shot') { this.stats.punchKo++; this.o.onTask && this.o.onTask('punch_ko'); }
     this.excite = 1;
     sfx.ko();
@@ -573,6 +627,7 @@ export class Fight {
   enemyUpdate(e, dt) {
     const P = this.player, ai = e.ai;
     if (e.entering > 0) { e.entering -= dt; }
+    this.stepIn(e, dt);
     e.lx += e.vx * dt; e.lz += e.vz * dt; e.vx *= Math.pow(0.002, dt); e.vz *= Math.pow(0.002, dt);
     this.bound(e);
     if (e.stun > 0) { e.stun -= dt; return; }
@@ -601,9 +656,8 @@ export class Fight {
         // Mini boss and champion lunge from mid range.
         if (e.adv && ai.dashCd <= 0 && d > R.dashMin && d < R.dashMax && Math.random() < R.dashChance * dt * 2) {
           ai.s = 'dash'; ai.t = R.dashTime; ai.dashCd = R.dashCd; e.dashDir = [dx / d, dz / d];
-          e.f.oneShot('Mx_DodgeRight', { from: 0.15, speed: 2, hold: 0.3 });
         }
-        e.f.setBase('Mx_Idle', d > range ? 1.5 : 1);
+        e.f.setBase('Guard', 1);
         break;
       }
       case 'guard':
@@ -634,7 +688,7 @@ export class Fight {
         break;
       }
       case 'dazed':
-        e.f.setBase('Mx_Idle', 0.5);
+        e.f.setBase('Guard', 1);
         if (ai.t <= 0) { e.dazed = 0; ai.s = 'approach'; ai.t = 0.2; }
         break;
       case 'hitstun':
@@ -646,6 +700,7 @@ export class Fight {
     }
     if (playerDown && ai.s !== 'retreat') { ai.s = 'approach'; ai.t = 9; }
     if (e.dazed > 0) e.dazed -= dt;
+    e.f.motion.woozy = e.dazed > 0 ? 1 : 0;
   }
 
   decide(e, d) {
@@ -667,9 +722,15 @@ export class Fight {
   windupAnim(e, hit) {
     // Telegraph: the strike clip starts slowed down and the rival flashes red.
     const clip = { jab: 'Mx_Jab', cross: 'Mx_Cross', uppercut: 'Mx_Uppercut', kick: 'Mx_Kick' }[hit];
-    e.f.strike(clip, e.ai.t + 0.1, 0.3);
+    e.f.strike(clip, e.ai.t + 0.03, 0.26);
+    this.rivalClose(e, hit, e.ai.t + 0.02);
     e.f.mats.forEach((m) => m.emissive.setHex(0x3a0404)); e.f.flash = 0.25;
     this.ui.telegraph(e);
+  }
+
+  rivalClose(e, hit, time) {
+    const [limb, kind] = { jab: ['L', 'straight'], cross: ['R', 'straight'], uppercut: ['L', 'up'], kick: ['K', 'body'] }[hit];
+    this.closeIn(e, this.player, time, limb, kind, hit === 'kick' ? TUNE.closeKick : TUNE.closeTo, TUNE.rivalStep);
   }
 
   nextHit(e) {
@@ -677,7 +738,7 @@ export class Fight {
     const hit = ai.plan.shift();
     if (!hit) { ai.s = 'recover'; ai.t = R.recover * (this.info.type === 'crowd' ? 2.2 : 1.4); return; }
     const clip = { jab: 'Mx_Jab', cross: 'Mx_Cross', uppercut: 'Mx_Uppercut', kick: 'Mx_Kick' }[hit];
-    if (ai.s === 'strike') e.f.strike(clip, 0.12, 0.25);
+    if (ai.s === 'strike') { e.f.strike(clip, 0.12, 0.25); this.rivalClose(e, hit, 0.12); }
     e.contact = { hit }; e.contactAt = this.t + (ai.s === 'strike' ? 0.12 : 0.02);
     ai.s = 'strike'; ai.t = R.hitGap + (hit === 'kick' ? 0.15 : 0);
   }
@@ -700,7 +761,9 @@ export class Fight {
     this.shake = 0.32;
     P.combo = 0;
     P.contact = null; P.busy = 0.22;
-    P.f.hit(c.hit === 'kick' ? 'Mx_HitBody' : 'Mx_HitHeadStraight', c.hit === 'uppercut', true);
+    P.f.release(0.08); P.f.flash = P.f.flashMax = 0.3; P.f.flashRed = true; P.step = null;
+    P.lastBlow = { dir: this.blow(e, P, c.hit === 'kick' ? 'body' : c.hit === 'uppercut' ? 'up' : 'straight', { jab: 0.75, cross: 1, kick: 1.1, uppercut: 1.3 }[c.hit]), power: 1.1, up: c.hit === 'uppercut' ? 1 : 0.15 };
+    if (P.hp > 0) slowMo(0.05, 0.06);
     this.push(P, dx / (d || 1), dz / (d || 1), c.hit === 'kick' ? 0.9 : 0.4);
     P.lx += P.vx * 0.05; P.lz += P.vz * 0.05;
     if (P.hp <= 0) this.playerDown();
@@ -810,7 +873,7 @@ export class Fight {
   lose() {
     const P = this.player;
     P.hp = 0; this.state = 'lost'; this.endT = 0;
-    P.f.ko(); slowMo(0.35, 1);
+    { const b = P.lastBlow, v = b ? b.dir.clone().multiplyScalar(2.6 * b.power) : null; if (v) v.lift = 2 * b.up; P.f.ko(v); } slowMo(0.35, 1);
     sfx.ko();
     for (const e of this.enemies) if (!e.dead) { e.contact = null; e.guard = false; e.f.guard(false); }
   }
@@ -818,7 +881,8 @@ export class Fight {
   revive() {
     const P = this.player;
     this.revived = true; P.hp = Math.round(P.max * 0.5); P.iframes = 1.5;
-    P.f.oneShot('Mx_GetUp', { from: 3.2, speed: 2.4, hold: 0.9 });
+    { const h = P.f.bones['DEF-hips'].getWorldPosition(new THREE.Vector3()); P.lx = -h.x; P.lz = h.z; this.bound(P); }
+    P.f.motion.stand(); P.f.oneShot('Mx_GetUp', { from: 3.2, speed: 2.4, hold: 0.9 });
     for (const e of this.enemies) if (!e.dead) { e.ai.s = 'retreat'; e.ai.t = 1; }
     this.state = 'fight';
     this.ui.banner(T('revive.banner'), 'gold');
@@ -827,7 +891,7 @@ export class Fight {
   endUpdate(dt) {
     this.endT += dt;
     const P = this.player;
-    for (const e of this.enemies) if (!e.dead) e.f.setBase('Mx_Idle', 1);
+    for (const e of this.enemies) if (!e.dead) { e.f.setBase('Guard', 1); e.f.motion.woozy = 0; }
     if (this.state === 'ko' && this.endT > 0.9) {
       this.state = 'won'; this.endT = 0;
       P.f.face(Math.atan2(wx(-P.lx * 0.1), -1)); P.f.victory();
@@ -864,7 +928,7 @@ export class Fight {
     this.state = 'fall'; this.endT = 0;
     const P = this.player;
     if (b) { this.faceTo(b, P, true); b.f.strike('Mx_Uppercut', 0.18, 0.6); }
-    setTimeout(() => { P.f.ko(); sfx.ko(); this.shake = 0.4; }, 200);
+    setTimeout(() => { const v = new THREE.Vector3(-Math.sin(P.f.yaw), 0, -Math.cos(P.f.yaw)).multiplyScalar(3.4); v.lift = 2.2; P.f.ko(v); sfx.ko(); this.shake = 0.4; }, 200);
     slowMo(0.35, 2.4);
     this.ui.prologueFall();
   }

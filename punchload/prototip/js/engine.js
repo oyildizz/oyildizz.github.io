@@ -4,6 +4,8 @@ import { OBJLoader } from '../lib/addons/loaders/OBJLoader.js';
 import * as SkeletonUtils from '../lib/addons/utils/SkeletonUtils.js';
 import { CLIP_TIMES, PAL } from './data.js';
 import { aspect, turn, viewW, viewH } from './stage.js';
+import { Motion } from './motion.js';
+import { applyBuild } from './builds.js';
 
 export { THREE };
 
@@ -149,6 +151,9 @@ export async function loadCore() {
     }
     clips[c.name] = c;
   }
+  // The tight guard every punch starts from, as a still pose; motion.js makes it breathe, hop and step.
+  const jab = clips.Mx_Jab;
+  clips.Guard = new THREE.AnimationClip('Guard', 1, jab.tracks.map((t) => { const n = t.getValueSize(), v = Array.from(t.values.slice(0, n)); return new t.constructor(t.name, [0, 1], v.concat(v)); }));
   await Promise.all([loadGear('BoxingGlove'), loadGear('Fist')]);
 }
 
@@ -260,8 +265,9 @@ export class Fighter {
         o.material = m; this.mats.push(m);
       }
     });
-    this.bones = {};
+    this.bones = {}; this.tall = 1;
     this.body.traverse((o) => { if (o.isBone) this.bones[o.name] = o; });
+    if (opts.build) applyBuild(this, opts.build);
     // What the hands wear: the picked glove, brass knuckles, claws or chain.
     this.gloves = []; this.gearMats = [];
     const icon = opts.gear || 'BoxingGlove';
@@ -279,6 +285,7 @@ export class Fighter {
     this.base = null; this.shot = null; this.shotEnd = 0; this.time = 0;
     this.yaw = 0; this.targetYaw = 0;
     this.flash = 0;
+    this.motion = opts.stance ? new Motion(this, opts.stance) : null;
   }
   action(name) {
     if (!this.actions[name]) {
@@ -337,13 +344,15 @@ export class Fighter {
       this.oneShot('Mx_Block', { from: 0, speed: 1.6, clamp: true, pauseAt: 0.2083 * r, fade: 0.08 });
     } else if (this.shot === this.actions.Mx_Block) this.release(0.12);
   }
-  ko() { this.oneShot('Mx_KnockedOut', { from: 0, speed: 1.1, clamp: true, fade: 0.06 }); }
+  // `push`: which way and how hard the last blow threw the body (world metres a second, push.lift = upwards share).
+  ko(push) { if (this.motion) { this.motion.knockout(push || new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)).multiplyScalar(1.6)); return; } this.oneShot('Mx_KnockedOut', { from: 0, speed: 1.1, clamp: true, fade: 0.06 }); }
   victory() { this.oneShot('Mx_Victory', { from: 0, speed: 1, clamp: true, fade: 0.25 }); }
   face(yaw, instant = false) { this.targetYaw = yaw; if (instant) { this.yaw = yaw; this.root.rotation.y = yaw; } }
   update(dt) {
     this.time += dt;
     if (this.shot && this.pauseAt != null && this.shot.time >= this.pauseAt) { this.shot.time = this.pauseAt; this.shot.timeScale = 0; }
     if (this.shot && this.time >= this.shotEnd) this.release();
+    if (this.motion) this.motion.undo();
     this.mixer.update(dt);
     let d = this.targetYaw - this.yaw;
     while (d > Math.PI) d -= Math.PI * 2;
@@ -351,10 +360,11 @@ export class Fighter {
     const step = 15.7 * dt;
     this.yaw += Math.abs(d) < step ? d : Math.sign(d) * step;
     this.root.rotation.y = this.yaw;
+    if (this.motion) this.motion.update(dt);
     this.placeGun();
     if (this.flash > 0) {
       this.flash -= dt;
-      const k = Math.max(0, this.flash / (this.flashMax || 0.12)) * (this.flashRed ? 0.9 : 0.55);
+      const k = Math.max(0, this.flash / (this.flashMax || 0.12)) * (this.flashRed ? 0.26 : 0.13); // a hint, not a painted body
       // White flash = this fighter took a hit from the player; red = the player got hit.
       for (const m of this.mats) m.emissive.setRGB(k, this.flashRed ? k * 0.05 : k * 0.9, this.flashRed ? k * 0.05 : k * 0.9);
     }
@@ -372,6 +382,12 @@ export class Fighter {
     g.position.set(0, (this.opts.gloved ? 0.025 : 0.05) / (tmpV.y || 1), 0);
     hand.add(g);
     return g;
+  }
+  // Gloves off: the taped fists for the rope and the floor work.
+  bareHands(on) {
+    if (on && !this.fists) this.fists = ['L', 'R'].map((s) => this.wear('Fist', s, null, 0.19)).filter(Boolean);
+    if (this.fists) for (const h of this.fists) h.visible = on;
+    for (const g of this.gloves) g.visible = !on;
   }
   setGlowGloves(on) { for (const m of this.gearMats) m.emissive.setHex(on ? 0x401008 : 0x000000); }
   // The picked gun in the right hand. It hangs on the fighter's root and follows the hand, so it always points ahead.
@@ -484,7 +500,7 @@ export class Showcase {
     this.frame = kind;
     // World x is mirrored (screen right is -x when looking down +z), so a look point at -x puts the fighter on the left.
     const F = {
-      lobby: { pos: [-0.9, 1.0, -3.45], look: [-0.9, 0.86, 0] },
+      lobby: { pos: [-0.66, 1.0, -3.3], look: [-0.66, 0.83, 0] },
       result: { pos: [-1.12, 1.42, -3.45], look: [-1.12, 1.24, 0] },
       brief: { pos: [0, 1.22, -3.15], look: [0, 1.06, 0] },
       crowd: { pos: [0, 1.32, -3.9], look: [0, 1.04, 0] },
@@ -603,7 +619,7 @@ export class Ring {
     this.scene.fog = new THREE.Fog(0x07070A, 22, 48);
     this.camera = new THREE.PerspectiveCamera(50, aspect(), 0.1, 120);
     this.built = false;
-    this.screenCanvas = document.createElement('canvas'); this.screenCanvas.width = 1024; this.screenCanvas.height = 256;
+    this.screenCanvas = document.createElement('canvas'); this.screenCanvas.width = 1024; this.screenCanvas.height = 548;
     this.screenTex = new THREE.CanvasTexture(this.screenCanvas); this.screenTex.colorSpace = THREE.SRGBColorSpace;
     this.fans = [];
   }
@@ -621,6 +637,9 @@ export class Ring {
       const l = new THREE.SpotLight(c, i * 6, 30, Math.PI / 4.2, 0.55, 1.4);
       l.position.set(x, 11, z); l.target.position.set(x * 0.3, 0, z * 0.3); s.add(l, l.target);
     }
+    // Light from the far side: draws the edge of the bodies against the dark hall.
+    const rim = new THREE.DirectionalLight(0xA9C4FF, 1.9); rim.position.set(5, 6, 12); s.add(rim);
+    const rim2 = new THREE.DirectionalLight(0xFF6A5A, 0.9); rim2.position.set(-9, 4, 8); s.add(rim2);
     const red = new THREE.PointLight(0xff2020, 60, 30, 1.6); red.position.set(14, 5, 10); s.add(red);
     const red2 = new THREE.PointLight(0xff2020, 60, 30, 1.6); red2.position.set(-14, 5, 10); s.add(red2);
     const [print, fabric, leather, metal] = await Promise.all([loadTex('./img/ringfloor.jpg'), loadTex('./img/Fabric082A_c.jpg', true, 3), loadTex('./img/Leather025_c.jpg', true, 2), loadTex('./img/Metal049A_c.jpg', true, 2)]);
@@ -637,7 +656,7 @@ export class Ring {
           const hw = 11.67, hd = 7.17;
           for (let i = 0; i < p.count; i++) { uv[i * 2] = 0.5 - p.getX(i) / (2 * hw); uv[i * 2 + 1] = 0.5 + p.getZ(i) / (2 * hd); }
           g2.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-          mat.map = print; mat.color.setHex(0xa2a2ac);
+          mat.map = print; mat.color.setHex(0x84848E);
           const m = new THREE.Mesh(g2, mat); m.receiveShadow = true; s.add(m);
           continue;
         }
@@ -645,7 +664,11 @@ export class Ring {
       } else if (kind === 'neon') {
         mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(PAL.action).multiplyScalar(1.6) });
       } else if (kind === 'screen') {
-        mat = new THREE.MeshBasicMaterial({ map: this.screenTex, color: 0xffffff });
+        // The file's picture coordinates are metres; each of the two screens shows the whole picture.
+        const p = geo.attributes.position, uv = new Float32Array(p.count * 2);
+        for (let i = 0; i < p.count; i++) { const x = p.getX(i); uv[i * 2] = ((x > 0 ? 15.82 : -12.45) - x) / 3.37; uv[i * 2 + 1] = (p.getY(i) - 2.8) / 2.2; }
+        geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+        mat = new THREE.MeshBasicMaterial({ map: this.screenTex, color: 0xffffff, side: THREE.DoubleSide, fog: false });
       } else {
         const map = mapKind === 'fabric' ? fabric : mapKind === 'leather' ? leather : metal;
         mat = new THREE.MeshStandardMaterial({ color: kind, map: map || null, roughness: mapKind === 'metal' ? 0.35 : 0.7, metalness: mapKind === 'metal' ? 0.8 : 0 });
@@ -660,20 +683,34 @@ export class Ring {
     hall.rotation.x = -Math.PI / 2; hall.position.y = -0.6; hall.receiveShadow = true; s.add(hall);
     // Crowd: instanced fans in rows behind and beside the ring.
     const seats = [];
-    for (let row = 0; row < 3; row++) {
-      const zBack = 9.6 + row * 1.25, y = -0.6 + row * 0.55;
-      for (let x = -15; x <= 15; x += 1.05) seats.push([x + (row % 2) * 0.5, y, zBack, Math.PI]);
-      for (let z = -4; z <= 8.5; z += 1.1) { seats.push([-14 - row * 1.25, y, z, Math.PI / 2]); seats.push([14 + row * 1.25, y, z, -Math.PI / 2]); }
+    for (let row = 0; row < 5; row++) {
+      const zBack = 9.6 + row * 1.25, y = -0.6 + row * 0.72;
+      for (let x = -17; x <= 17; x += 1.05) seats.push([x + (row % 2) * 0.5, y, zBack, Math.PI]);
+      for (let z = -4; z <= 13; z += 1.1) { seats.push([-14 - row * 1.25, y, z, Math.PI / 2]); seats.push([14 + row * 1.25, y, z, -Math.PI / 2]); }
+    }
+    // The stands are painted light, not lit: cool from above, red from the ring side. A real light would not reach them.
+    const mc = document.createElement('canvas'); mc.width = mc.height = 64; const mg = mc.getContext('2d');
+    let gr = mg.createLinearGradient(0, 0, 0, 64); gr.addColorStop(0, '#C9D6F4'); gr.addColorStop(0.22, '#6A7086'); gr.addColorStop(0.55, '#2C2A35'); gr.addColorStop(1, '#120D12'); mg.fillStyle = gr; mg.fillRect(0, 0, 64, 64);
+    gr = mg.createRadialGradient(4, 40, 2, 4, 40, 34); gr.addColorStop(0, 'rgba(225,50,45,.75)'); gr.addColorStop(1, 'rgba(225,50,45,0)'); mg.fillStyle = gr; mg.fillRect(0, 0, 64, 64);
+    const matcap = new THREE.CanvasTexture(mc); matcap.colorSpace = THREE.SRGBColorSpace;
+    this.haze();
+    // The steps they stand on.
+    const step = new THREE.MeshBasicMaterial({ color: 0x0E0D13 }), edge = new THREE.MeshBasicMaterial({ color: 0x2A2430 });
+    for (let row = 1; row < 5; row++) {
+      const y = -0.6 + row * 0.72, a = 9 + row * 1.25;
+      const put = (w, h, d, x, yy, z, m) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); b.position.set(x, yy, z); s.add(b); };
+      put(36, 0.72, 1.25, 0, y - 0.36, a + 0.62, step); put(36, 0.04, 0.05, 0, y, a, edge);
+      for (const k of [-1, 1]) { put(1.25, 0.72, 19, k * (a + 5.05), y - 0.36, 4.5, step); put(0.05, 0.04, 19, k * (a + 4.42), y, 4.5, edge); }
     }
     const byPose = FANS.map(() => []);
     let k = 0;
     for (const st of seats) { byPose[(k * 5 + (k >> 2)) % FANS.length].push(st); k++; }
-    const tops = [0x3a3a44, 0x2a2833, 0x5a1a1e, 0x1e2a3a, 0x444450, 0x7a2020, 0x22303a, 0x30302a];
+    const tops = [0x8C8C9A, 0x605D74, 0x93474E, 0x5E7494, 0xA2A2AE, 0xA84F4C, 0x687E8A, 0x807D64];
     const col = new THREE.Color(), m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), sc3 = new THREE.Vector3(1, 1, 1);
     for (let i = 0; i < FANS.length; i++) {
       const geo = firstGeo(await loadOBJ(`./models/crowd/${FANS[i]}.obj`));
       if (!geo || !byPose[i].length) continue;
-      const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 });
+      const mat = new THREE.MeshMatcapMaterial({ matcap, fog: true });
       const inst = new THREE.InstancedMesh(geo, mat, byPose[i].length);
       byPose[i].forEach((st, j) => {
         e.set(0, st[3] + (Math.sin(j * 7.3) * 0.25), 0); q.setFromEuler(e);
@@ -686,11 +723,36 @@ export class Ring {
     }
     this.built = true;
   }
+  // The dark of the hall: a glow above the heads, beams through the smoke and phones held up in the stands.
+  haze() {
+    const s = this.scene, c = document.createElement('canvas'); c.width = 8; c.height = 128; const g = c.getContext('2d');
+    const gr = g.createLinearGradient(0, 128, 0, 0); gr.addColorStop(0, '#2A0F14'); gr.addColorStop(0.3, '#1D1420'); gr.addColorStop(0.65, '#0D0D15'); gr.addColorStop(1, '#07070A'); g.fillStyle = gr; g.fillRect(0, 0, 8, 128);
+    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+    const wall = new THREE.Mesh(new THREE.CylinderGeometry(27, 27, 15, 40, 1, true), new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, fog: false })); wall.position.y = 6.5; s.add(wall);
+    const b = document.createElement('canvas'); b.width = 64; b.height = 128; const h = b.getContext('2d');
+    for (let x = 0; x < 64; x++) { const e = Math.sin(Math.PI * x / 63) ** 2, l = h.createLinearGradient(0, 0, 0, 128); l.addColorStop(0, `rgba(255,255,255,${0.55 * e})`); l.addColorStop(1, 'rgba(255,255,255,0)'); h.fillStyle = l; h.fillRect(x, 0, 1, 128); }
+    const bt = new THREE.CanvasTexture(b); this.beams = [];
+    const shape = new THREE.PlaneGeometry(1, 1, 1, 1), p = shape.attributes.position; // narrow at the lamp, wide below
+    p.setX(0, -0.12); p.setX(1, 0.12);
+    shape.translate(0, -0.5, 0);
+    [[-13, 0xBFD0FF], [-8, 0xFF5A50], [-3, 0xBFD0FF], [3, 0xBFD0FF], [8, 0xFF5A50], [13, 0xBFD0FF]].forEach(([x, col], i) => {
+      const m = new THREE.Mesh(shape, new THREE.MeshBasicMaterial({ map: bt, color: col, transparent: true, opacity: 0.32, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, side: THREE.DoubleSide }));
+      m.position.set(x, 11, 17); m.scale.set(5, 14, 1); m.rotation.z = -x * 0.03; m.userData.a = i * 1.7; m.userData.z = m.rotation.z; s.add(m); this.beams.push(m);
+      const lamp = new THREE.Mesh(new THREE.CircleGeometry(0.28, 14), new THREE.MeshBasicMaterial({ color: new THREE.Color(col).multiplyScalar(1.5), fog: false, side: THREE.DoubleSide })); lamp.position.set(x, 11, 16.9); s.add(lamp);
+    });
+    const n = 46, pos = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) { const row = i % 5, side = i % 3; const y = 1.15 + row * 0.72, far = 9.5 + row * 1.25, u = ((i * 61) % 97) / 97; if (side) pos.set([-16 + 32 * u, y, far], i * 3); else pos.set([(i % 2 ? 1 : -1) * (far + 4.3), y, -4 + 16 * u], i * 3); }
+    const pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    this.phones = new THREE.Points(pg, new THREE.PointsMaterial({ color: 0xE6EEFF, size: 0.13, transparent: true, opacity: 0.8, fog: false })); s.add(this.phones);
+  }
   setScreens(title, name) {
     const c = this.screenCanvas.getContext('2d');
-    c.fillStyle = '#0A0A0C'; c.fillRect(0, 0, 1024, 256);
-    c.fillStyle = '#9A9AA3'; c.font = '600 44px Inter, sans-serif'; c.fillText(title.toUpperCase(), 48, 86);
-    c.fillStyle = '#F4F4F6'; c.font = 'italic 800 104px "Barlow Condensed", sans-serif'; c.fillText(name.toUpperCase().slice(0, 18), 44, 200);
+    const g = c.createLinearGradient(0, 0, 1024, 548); g.addColorStop(0, '#7A1014'); g.addColorStop(0.55, '#E1252B'); g.addColorStop(1, '#5A0B0F'); c.fillStyle = g; c.fillRect(0, 0, 1024, 548);
+    c.fillStyle = 'rgba(0,0,0,.28)'; for (let i = -2; i < 9; i++) { c.beginPath(); c.moveTo(i * 150, 548); c.lineTo(i * 150 + 60, 548); c.lineTo(i * 150 + 260, 0); c.lineTo(i * 150 + 200, 0); c.fill(); }
+    c.fillStyle = '#0A0A0C'; c.fillRect(0, 0, 1024, 104); c.textAlign = 'center';
+    c.fillStyle = '#F4F4F6'; c.font = '600 54px Inter, sans-serif'; c.fillText(title.toUpperCase(), 512, 72, 940);
+    c.font = 'italic 800 230px "Barlow Condensed", sans-serif'; c.fillText(name.toUpperCase().slice(0, 18), 512, 400, 940);
+    c.textAlign = 'left';
     this.screenTex.needsUpdate = true;
   }
   activate(update) {
@@ -701,6 +763,7 @@ export class Ring {
   }
   ground() { renderer.setClearColor(0x07070A, 1); }
   crowdBounce(t, excite) {
+    if (this.beams) { for (let i = 0; i < this.beams.length; i++) { const b = this.beams[i]; b.rotation.z = b.userData.z + Math.sin(t * 0.35 + b.userData.a) * 0.22; } this.phones.material.opacity = 0.35 + 0.5 * Math.min(1, excite); }
     for (let i = 0; i < this.fans.length; i++) {
       const f = this.fans[i];
       f.position.y = Math.max(0, Math.sin(t * (6 + i) + i)) * 0.05 * (0.4 + excite);

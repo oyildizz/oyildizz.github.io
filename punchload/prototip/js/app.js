@@ -1,7 +1,7 @@
 // Punchload web prototype: screens, save and flow. All visible text comes from strings.json.
 import {
   T, loadStrings, levelInfo, rivalHealth, LEAGUE_COUNT, LEVELS_PER_LEAGUE, MODELS, LOOK_COLORS, GLOVES, WEAPONS, SKILLS, STORE,
-  TUNE, PASS_TIERS, PASS_POINTS_PER_TIER, passReward, passLook, outfitColors, seasonSet, isCosmetic, OUTFIT_TIERS, SEASON_MAIN, HIT_TINTS, ALBUM_KEYS, MOODS, MOOD_GOLD, MOOD_GEMS, SURPRISE_GEMS, GYM_STATS, DAILY, CARDS, crowdLooks, RIVAL_BODY, lookPicture,
+  TUNE, PASS_TIERS, PASS_POINTS_PER_TIER, passReward, passLook, outfitColors, seasonSet, isCosmetic, OUTFIT_TIERS, SEASON_MAIN, HIT_TINTS, ALBUM_KEYS, MOODS, MOOD_GOLD, MOOD_GEMS, SURPRISE_GEMS, GYM_STATS, DAILY, CARDS, crowdLooks, RIVAL_BODY, lookPicture, typeLook, rivalType,
 } from './data.js';
 import { THREE, startLoop, facePicture, loadCore, manager, Showcase, partsOf, view, renderer, preloadBody, loadRingAssets } from './engine.js';
 import { Fight, warmUp } from './fight.js';
@@ -210,14 +210,11 @@ function modal(html, onMount) {
 }
 function backdrop(kind = 'lobby') {
   if (kind === 'none') { bg.innerHTML = ''; return; }
-  if (kind === 'plain') { bg.innerHTML = '<div class="bd-glow" style="background:radial-gradient(ellipse 60% 70% at 50% 40%,rgba(255,255,255,.05),rgba(0,0,0,0) 70%)"></div>'; return; }
+  if (kind === 'plain') { bg.innerHTML = '<div class="bd-plain"></div>'; return; }
   if (kind === 'look') { bg.innerHTML = '<div class="bd-look"></div>'; return; }
   if (kind === 'arena') { bg.innerHTML = '<div class="bd-arena"></div>'; return; }
   if (kind.startsWith('city')) { bg.innerHTML = `<div class="bd-city" style="background-image:url(${art('c' + kind.slice(4))})"></div><div class="bd-shade"></div>`; return; }
-  bg.innerHTML = `<div class="bd-glow"></div><div class="bd-floor"></div>
-    <div class="bd-beam" style="left:${S.W * 0.18}px"></div><div class="bd-beam2" style="left:${S.W * 0.35}px"></div>
-    ${[228, 262, 296].map((y, i) => `<div class="bd-line" style="top:${y}px;opacity:${[0.22, 0.16, 0.1][i]}"></div>`).join('')}
-    <div class="bd-fade"></div>`;
+  bg.innerHTML = '<div class="bd-hall"></div>'; // the ring itself, seen from where the fighter stands
 }
 function no3d() { view.scene = null; view.camera = null; view.update = null; renderer.setClearColor(0x000000, 0); }
 
@@ -230,7 +227,7 @@ async function showFoes(L) {
   if (key !== showKey) {
     showKey = key;
     const c = crowdLooks(L.city), who = L.type === 'crowd' ? [c.normal[0], c.fast[L.n % 3], c.armored[0]] : [L.rivalLook];
-    await show.setGroup(who.map((id) => ({ name: id ? RIVAL_BODY[id] : L.rivalModel, opts: { picture: id && lookPicture(id), glove: 0x1C1B22 } })));
+    await show.setGroup(who.map((id) => ({ name: id ? RIVAL_BODY[id] : L.rivalModel, opts: { ...typeLook(rivalType(id, L.rivalModel)), picture: id && lookPicture(id), glove: 0x1C1B22 } })));
   }
   if (current !== 'brief') return;
   // the middle of the room the two columns leave
@@ -244,7 +241,7 @@ async function showFighter(frame = 'lobby', tryVariant = -1) {
   if (key !== showKey) {
     showKey = key;
     const glove = GLOVES.find((g) => g.id === save.glove) || GLOVES[0];
-    await show.setFighter(save.model, { paint: save.paint, glove: look ? look.glove : null, gearTint: !!look, gear: glove.icon,
+    await show.setFighter(save.model, { ...typeLook('boxer'), paint: save.paint, glove: look ? look.glove : null, gearTint: !!look, gear: glove.icon,
       robe: look && look.robe, trim: look && look.trim, band: look && look.band, robeOn: true });
   } else if (show.fighter) { show.fighter.release(0.2); show.fighter.setBase('Mx_Idle'); }
   if (current !== screen) return; // the player went on while the fighter was loading
@@ -275,6 +272,7 @@ function wireTop() {
   on('#gold', 'click', goldModal);
   on('[data-go]', 'click', (e, el) => go(el.dataset.go));
 }
+const CARD_ICON = { iron_fist: 'glove', combo_master: 'flame', dash_strike: 'bolt', stun: 'spark', shockwave: 'target', life_steal: 'heart', adrenaline: 'flame', shield: 'shield', light_step: 'bolt', one_punch: 'glove', cage_match: 'lock', rapid_fire: 'gun', spare_magazine: 'ammo', second_wind: 'heart' };
 const NAV = [['gym', 'dumbbell', 'lobby.nav.gym'], ['gear', 'glove', 'lobby.nav.gear'], ['store', 'chest', 'lobby.nav.store'], ['album', 'album', 'lobby.nav.album']];
 // Game-style nav on the lobby: a row of chunky tiles bottom left, under the fighter, instead of an app tab bar.
 function nav() {
@@ -444,7 +442,7 @@ screens.character = async ({ first } = {}) => {
   const preview = async () => {
     const glove = GLOVES.find((g) => g.id === save.glove) || GLOVES[0];
     showKey = '';
-    await show.setFighter(draft.model, { paint: paint(), gear: glove.icon });
+    await show.setFighter(draft.model, { ...typeLook('boxer'), paint: paint(), gear: glove.icon });
     if (current !== 'character') return;
     show.fighter.face(yaw, true); show.framing('look'); show.activate();
   };
@@ -462,24 +460,29 @@ screens.lobby = async () => {
   const passN = passWaiting(), taskN = DAILY.filter((d) => (save.daily.prog[d.id] || 0) >= d.goal && !save.daily.claimed[d.id]).length;
   const rivalLine = L.type === 'crowd' ? T('lobby.waves', L.waves.length) : esc(L.rivalName);
   const tag = L.type === 'champion' ? `<span class="pill" style="background:var(--reward);color:#000">${T('game.rival.champion')}</span>` : L.type === 'mini_boss' ? `<span class="pill">${T('game.rival.mini_boss')}</span>` : '';
+  const face = L.type === 'crowd' ? `./img/rivals/face/${crowdLooks(L.city).normal[0]}.webp` : L.face;
+  const small = (id, icon, name, wait, now, share, gold) => `<button class="lbtile pressable ${wait ? 'waiting' : ''}" id="${id}"><span class="lt-ic ${gold ? 'gold' : 'red'}">${ic(icon, 'l')}</span><span class="grow"><span class="row"><span class="lbl muted">${name}</span>${wait ? `<b class="count ml-auto">${wait}</b>` : ''}</span>
+          <span class="body b6 ${wait ? 'gold' : ''}">${wait ? T('lobby.waiting', wait) : now}</span><span class="bar"><i style="width:${share}%${gold ? ';background:var(--reward)' : ''}"></i></span></span></button>`;
   mount(`${topbar()}
-    <div class="abs" style="right:38px;top:66px;width:320px">
-      <div class="row gap8"><span class="lbl red" style="white-space:nowrap">${T('league.' + L.league)}</span>
-        <button class="ml-auto chip pressable" id="map">${ic('target')}<span class="lbl" style="font-size:12px;letter-spacing:.8px;white-space:nowrap">${T('road.title')}</span></button></div>
-      <div class="row gap12" style="margin-top:8px"><div class="h1">${T('lobby.fight.title', save.level)}</div>${moodTag(L)}${nightOf(L) ? `<span class="nightdot" title="${T('level.night.' + L.surprise)}">${ic({ gold: 'coin', card: 'album', gem: 'gem' }[L.surprise])}</span>` : ''}</div>
-      <div class="row gap8 lb-rival"><span class="body muted">${T('lobby.rival')}</span><span class="body b6 nm">${rivalLine}</span>${tag}<span class="ml-auto">${starsHtml(best)}</span></div>
-      <div style="margin-top:16px"><button class="btn big" id="fight" style="width:320px"><span class="num">${T('lobby.fight.button')}</span><span class="lbl row gap4" style="color:#fff;letter-spacing:.5px">${ic('bolt')}1</span></button></div>
-      <div class="row gap10" style="margin-top:10px">
-        <div class="card acc grow pressable ${taskN ? 'waiting' : ''}" id="daily" style="height:68px;padding:8px 12px"><div class="row"><span class="lbl muted">${T('hud.tasks.title').split(' ')[0]}</span>${taskN ? `<b class="count ml-auto">${taskN}</b>` : ''}</div>
-          <div class="body b6 ${taskN ? 'gold' : ''}" style="margin-top:4px">${taskN ? T('lobby.waiting', taskN) : `${done}/${DAILY.length}`}</div><div class="bar" style="margin-top:8px"><i style="width:${(done / DAILY.length) * 100}%"></i></div></div>
-        <div class="card acc grow pressable ${passN ? 'waiting' : ''}" id="pass" style="height:68px;padding:8px 12px"><div class="row"><span class="lbl muted">${T('pass.screen.title')}</span>${passN ? `<b class="count ml-auto">${passN}</b>` : ''}</div>
-          <div class="body b6 ${passN ? 'gold' : ''}" style="margin-top:4px;white-space:nowrap">${passN ? T('lobby.waiting', passN) : T('pass.menu', tier, PASS_TIERS)}</div><div class="bar" style="margin-top:8px"><i style="width:${Math.round((tier / PASS_TIERS) * 100)}%;background:var(--reward)"></i></div></div>
+    <div class="abs lbside">
+      <div class="lbfight pressable" id="fightcard"><img class="lbface" src="${face}" alt=""><div class="lbfade"></div>
+        <button class="chip pressable lbmap" id="map">${ic('target')}<span class="lbl">${T('road.title')}</span></button>
+        <div class="lbtext"><span class="lbl red">${T('league.' + L.league)}</span>
+          <div class="row gap10"><div class="h1">${T('lobby.fight.title', save.level)}</div>${nightOf(L) ? `<span class="nightdot" title="${T('level.night.' + L.surprise)}">${ic({ gold: 'coin', card: 'album', gem: 'gem' }[L.surprise])}</span>` : ''}</div>
+          <div class="lbrival"><span class="small">${T('lobby.rival')}</span><span class="num">${rivalLine}</span></div>
+          <div class="row gap8">${starsHtml(best)}${moodTag(L)}${tag}</div></div>
+      </div>
+      <button class="btn big" id="fight"><span class="num">${T('lobby.fight.button')}</span><span class="lbl row gap4" style="color:#fff;letter-spacing:.5px">${ic('bolt')}1</span></button>
+      <div class="row gap10" style="margin-top:8px">
+        ${small('daily', 'tasks', T('hud.tasks.title').split(' ')[0], taskN, `${done}/${DAILY.length}`, (done / DAILY.length) * 100, false)}
+        ${small('pass', 'star', T('pass.screen.title'), passN, T('pass.menu', tier, PASS_TIERS), Math.round((tier / PASS_TIERS) * 100), true)}
       </div>
       ${storyStrip()}
     </div>
     ${nav()}`);
   wireTop(); wireNav();
   on('#fight', 'click', () => go('brief', { level: save.level }));
+  on('#fightcard', 'click', (e) => { if (!e.target.closest('#map')) go('brief', { level: save.level }); });
   on('#map', 'click', () => go('road'));
   on('#daily', 'click', dailyModal);
   on('#story', 'click', () => (storyReady() ? playStory(() => go('lobby')) : go('file')));
@@ -1009,11 +1012,12 @@ class Hud {
   cards(pick, cb) {
     const close = modal(`<div class="col" style="align-items:center"><div class="h2">${T('card.picker.title')}</div><div class="small" style="margin-top:4px">${T('card.picker.subtitle')}</div>
       <div class="row gap12" style="margin-top:14px">${pick.map((c, i) => `<button class="pcard ${c.risky ? 'risky' : ''}" data-i="${i}" style="animation-delay:${i * 0.08}s">
-        <div class="row"><span class="lbl ${c.risky ? 'gold' : 'red'}" style="font-size:11px">${T('card.group.' + c.group)}</span><span class="small ml-auto">${T('card.rarity.' + c.rarity)}</span></div>
-        <div class="h2" style="font-size:28px;margin-top:6px">${T('card.' + c.id + '.name')}</div>
+        <div class="pc-art r-${c.rarity}">${ic(CARD_ICON[c.id] || 'star')}<span class="pc-rar">${T('card.rarity.' + c.rarity)}</span></div>
+        <span class="lbl ${c.risky ? 'gold' : 'red'}" style="font-size:11px">${T('card.group.' + c.group)}</span>
+        <div class="h2" style="font-size:26px">${T('card.' + c.id + '.name')}</div>
         <div class="body">${T('card.' + c.id + '.desc')}</div>
         ${c.risky ? `<div class="small gold">${T('card.' + c.id + '.risk')}</div>` : ''}
-        <div class="ml-auto" style="margin-top:auto"><span class="pill">${T('pass.cell.claim')}</span></div></button>`).join('')}</div></div>`,
+        <span class="pc-take num">${T('pass.cell.claim')}</span></button>`).join('')}</div></div>`,
     (m, c) => { on('[data-i]', 'click', (e, el) => { c(); cb(pick[+el.dataset.i]); }, m); });
     const panel = ui.querySelector('.modal:last-child .panel'); if (panel) { panel.style.background = 'transparent'; panel.style.border = 'none'; }
   }
@@ -1546,7 +1550,7 @@ let gymRoom = null;
 async function enterRoom(gym) {
   if (!gymRoom) gymRoom = new GymRoom();
   const glove = GLOVES.find((g) => g.id === save.glove) || GLOVES[0];
-  await gymRoom.open(gym, save.model, { paint: save.paint, gear: glove.icon, ...(passLook(save) ? { glove: passLook(save).glove, gearTint: true } : {}) });
+  await gymRoom.open(gym, save.model, { ...typeLook('boxer'), paint: save.paint, gear: glove.icon, ...(passLook(save) ? { glove: passLook(save).glove, gearTint: true } : {}) });
   return gymRoom;
 }
 // The coach's plan: every day one stat, the weakest when the day starts, trains COACH_BONUS faster in every gym.
@@ -1761,7 +1765,7 @@ screens.profile = async () => {
     <div class="abs col gap8" style="right:24px;top:28px;width:360px">
       <div><div class="row gap10"><div class="h2">${esc(save.nick)}</div>${save.nameStyle >= 0 ? `<span class="lbl gold">${T('album.title.set.' + save.nameStyle)}</span>` : ''}</div><div class="small">Sv ${save.plevel} \u00b7 ${T('lobby.player.line', T('league.' + Math.min(LEAGUE_COUNT - 1, Math.floor((save.maxLevel - 1) / 10))), save.maxLevel)}</div></div>
       <div class="lbl gold" style="margin-top:2px">${T('record.title')}</div>
-      <div class="row gap8 recs">${[[save.bestStreak || '\u2013', 'record.streak'], [save.fastestKo ? clock(save.fastestKo) : '\u2013', 'record.fastest'], [save.bestCombo ? save.bestCombo + 'x' : '\u2013', 'record.combo']].map(([v, k]) => `<div class="tile grow"><div class="num gold">${v}</div><div class="small">${T(k)}</div></div>`).join('')}</div>
+      <div class="row gap8 recs">${[[save.bestStreak || '\u2013', 'record.streak', 'flame'], [save.fastestKo ? clock(save.fastestKo) : '\u2013', 'record.fastest', 'bolt'], [save.bestCombo ? save.bestCombo + 'x' : '\u2013', 'record.combo', 'glove']].map(([v, k, i]) => `<div class="tile grow"><span class="rec-ic">${ic(i)}</span><div class="num gold">${v}</div><div class="small">${T(k)}</div></div>`).join('')}</div>
       <div class="lbl muted" style="margin-top:4px">${T('profile.style.title')}</div>
       <div class="row gap8"><div class="bar grow" style="height:6px"><i style="width:${punchShare}%"></i></div><span class="small">${T('profile.style.punch', punchShare)} \u00b7 ${T('profile.style.gun', 100 - punchShare)}</span></div>
       <div class="row" style="margin-top:4px"><span class="lbl muted">${T('profile.recent.title')}</span><div class="small ml-auto">${save.wins} ${T('profile.stat.wins')} \u00b7 ${save.punchKo} ${T('profile.stat.punch_ko')}</div></div>
