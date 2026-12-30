@@ -1382,5 +1382,19 @@
  "character.color.hair": "SAÇ",
  "character.color.top": "ÜST",
  "character.color.bottom": "ALT",
- "character.color.trim": "ŞERİT"
+ "character.color.trim": "ŞERİT",
+ "record.title": "REKORLARIN",
+ "record.streak": "en uzun seri",
+ "record.fastest": "en hızlı nakavt",
+ "record.combo": "en iyi kombo",
+ "record.new": "YENİ REKOR",
+ "gold.title": "ALTIN NEREDE HARCANIR?",
+ "gold.gear": "Ekipmanını güçlendir",
+ "gold.gear.note": "Silah, eldiven ve skill seviyesini yükselt",
+ "gold.gym": "Salon aletlerini geliştir",
+ "gold.gym.note": "Pro salonda antrenman daha çok kazandırır",
+ "gold.gym.locked": "Pro salon {0}. bölümden sonra açılır",
+ "gold.gun": "Dövüşe silahla çık",
+ "gold.gun.note": "Kafes ve kalabalık dövüşlerinden önce silah hakkı al",
+ "gold.source": "Altını dövüşlerden, günlük görevlerden ve sandıklardan kazanırsın."
 }

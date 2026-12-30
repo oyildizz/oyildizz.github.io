@@ -192,6 +192,7 @@ export class Fight {
     }
     if (this.state === 'cards' || this.state === 'paused' || this.state === 'revive') { this.animate(0); this.placeCamera(false, rdt); return; }
     if (this.state === 'fight') {
+      this.clock += rdt; // real fight time: pauses and skill cards do not count
       this.playerUpdate(dt);
       for (const e of this.enemies) if (!e.dead) this.enemyUpdate(e, dt);
       this.separate();
@@ -213,7 +214,7 @@ export class Fight {
 
   go() {
     if (this.entrance) { this.player.f.setRobe(false); this.entrance = false; }
-    this.state = 'fight'; this.t = 0; this.fightStart = performance.now();
+    this.state = 'fight'; this.t = 0; this.clock = 0;
     this.ui.banner(this.info.prologue ? T('game.prologue.level') : this.info.type === 'crowd' ? T('game.wave', 1) : T('fight.button.attack') + '!', '');
     sfx.bell();
   }
@@ -833,7 +834,7 @@ export class Fight {
   }
 
   finish(won) {
-    const secs = Math.round((performance.now() - (this.fightStart || performance.now())) / 1000);
+    const secs = Math.max(1, Math.round(this.clock || 0));
     const P = this.player;
     const hpFrac = Math.max(0, P.hp / P.max);
     const stars = won ? (hpFrac > 0.7 ? 3 : hpFrac > 0.35 ? 2 : 1) : 0;
