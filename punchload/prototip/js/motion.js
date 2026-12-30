@@ -49,6 +49,7 @@ const OWN_LEGS = /Kick|GetUp|Victory|KnockedOut|PushUp|JumpRope|Jog|Dance|Roll/;
 
 const FLOOR_HAND = 0.12, FLOOR_TOE = 0.045;
 
+const legLen = (l) => { const h = at(l.hip, V()), k = at(l.knee, V()); return h.distanceTo(k) + k.distanceTo(at(l.foot, V())); };
 export class Motion {
   constructor(fighter, stance = 'boxer') {
     this.f = fighter; this.b = fighter.bones; this.s = STANCES[stance] || STANCES.boxer;
@@ -114,6 +115,7 @@ export class Motion {
     const clip = f.shot ? f.shot.getClip().name : f.base ? f.base.getClip().name : '';
     const want = OWN_LEGS.test(clip) ? 0 : 1;
     this.legs += clamp(want - this.legs, -dt * 11, dt * 6);
+    this.drive = clamp((this.drive || 0) + (this.aim && this.aim.t < this.aim.at + 0.05 ? 16 : -5) * dt, 0, 1);
     this.springs(dt);
     this.steps(dt);
     if (this.legs > 0.001) this.stand2(dt);
@@ -130,16 +132,26 @@ export class Motion {
     const up = floor + (FLOOR_HAND + FLOOR_TOE) / 2 - (hy + ty) / 2;
     at(hips, a1); a1.y += up * w; hips.parent.worldToLocal(a1); hips.position.copy(a1); hips.updateMatrixWorld(true);
     if (w < 0.98) return;
-    if (!this.palms) this.palms = hands.map((h) => at(h.hand, V())).concat(this.legsOf.map((l) => at(l.foot, V())));
+    // The legs stay straight: the feet settle where a straight leg ends and the whole body sways over them.
+    const first = !this.palms, follow = first ? 1 : 1 - Math.exp(-1.5 * dt);
+    const back = V(); for (const l of this.legsOf) back.add(at(l.foot, a1)).sub(at(l.hip, a2)); back.setY(0).normalize();
+    if (first) this.palms = hands.map(() => V()).concat(this.legsOf.map(() => V()));
+    let sway = 0;
+    this.legsOf.forEach((l, i) => {
+      at(l.hip, a1); at(l.foot, a4); const y = floor + FLOOR_TOE + a4.y - at(toes[i], a2).y, drop = a1.y - y, len = legLen(l) * 0.993, straight = Math.sqrt(Math.max(0, len * len - drop * drop));
+      a4.sub(a1); a4.addScaledVector(back, straight - a4.dot(back)).add(a1); // beside the hip as the clip has it, one straight leg behind it
+      const p = this.palms[2 + i]; p.x += (a4.x - p.x) * follow; p.z += (a4.z - p.z) * follow; p.y = y;
+      sway += a2.copy(p).sub(a1).dot(back) - straight;
+    });
+    hands.forEach((h, i) => { const p = this.palms[i]; at(h.hand, a4); p.x += (a4.x - p.x) * follow; p.z += (a4.z - p.z) * follow; p.y = floor + FLOOR_HAND; });
+    at(hips, a1).addScaledVector(back, sway / 2); hips.parent.worldToLocal(a1); hips.position.copy(a1); hips.updateMatrixWorld(true);
     hands.forEach((h, i) => {
-      const p = this.palms[i]; at(h.hand, a4); const y = floor + FLOOR_HAND; p.y = y;
-      p.x += (a4.x - p.x) * (1 - Math.exp(-1.5 * dt)); p.z += (a4.z - p.z) * (1 - Math.exp(-1.5 * dt));
+      const p = this.palms[i];
       const q = worldQ(h.hand, Q()); at(h.up, a1); at(h.low, a3).sub(a1.lerp(at(h.hand, a2), 0.5)); const bend = a3.clone();
       reach(h.up, h.low, h.hand, p, bend); setWorldQ(h.hand, q);
     });
     this.legsOf.forEach((l, i) => {
-      const p = this.palms[2 + i]; at(l.foot, a4); at(toes[i], a2); const y = floor + FLOOR_TOE + (a4.y - a2.y); p.y = y;
-      p.x += (a4.x - p.x) * (1 - Math.exp(-1.5 * dt)); p.z += (a4.z - p.z) * (1 - Math.exp(-1.5 * dt));
+      const p = this.palms[2 + i];
       const q = worldQ(l.foot, Q()); at(l.hip, a1); at(l.knee, a3).sub(a1.lerp(at(l.foot, a2), 0.5)); const bend = a3.clone();
       reach(l.hip, l.knee, l.foot, p, bend); setWorldQ(l.foot, q);
     });
@@ -194,10 +206,18 @@ export class Motion {
     at(hips, a1);
     const cx = (L.pos.x + R.pos.x - L.goal.x - R.goal.x) / 2, cz = (L.pos.z + R.pos.z - L.goal.z - R.goal.z) / 2;
     const sway = Math.sin(beat / 2) * 0.022 * still, yaw = this.f.root.rotation.y;
-    a1.x += (cx * 0.55 + Math.sin(yaw) * sway) * w; a1.z += (cz * 0.55 + Math.cos(yaw) * sway) * w;
+    // The hips hang between the body's place and the feet; a punch drives them in ahead of the feet.
+    const lag = 0.55 - 0.43 * this.drive;
+    a1.x += (cx * lag + Math.sin(yaw) * sway) * w; a1.z += (cz * lag + Math.cos(yaw) * sway) * w;
     a1.y += (-s.low - 0.015 + Math.abs(Math.sin(beat / 2)) * 0.026 * s.hop + clamp(this.dip, -0.22, 0.08) - Math.min(0.05, this.vel.length() * 0.012)) * w;
     const move = (p) => { a2.copy(p); hips.parent.worldToLocal(a2); hips.position.copy(a2); hips.updateMatrixWorld(true); };
     move(a1);
+    // A foot the body has left behind is dragged along; it may pull the hips down only a little.
+    for (const l of this.legsOf) {
+      at(l.hip, a3); const len = legLen(l), drop = Math.max(0, a3.y - 0.05 - this.f.root.position.y - l.ankle - l.lift);
+      const far = Math.sqrt(Math.max(0.04, len * len * 0.965 - drop * drop)), ox = l.pos.x - a3.x, oz = l.pos.z - a3.z, flat = Math.hypot(ox, oz);
+      if (flat > far) { l.pos.x -= ox * (1 - far / flat); l.pos.z -= oz * (1 - far / flat); }
+    }
     for (let i = 0; i < 2; i++) {
       let low = 0;
       for (const l of this.legsOf) {
