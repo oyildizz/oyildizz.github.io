@@ -757,7 +757,7 @@ class Hud {
     mount(`<div id="hud" class="abs" style="inset:0">
       <div class="abs" id="touch" style="inset:0"></div>
       ${side(true)}${side(false)}
-      <div class="abs hp-last"><div class="lbl gold" id="lb"></div></div>
+      <div class="lastb" id="lb"></div>
       <button class="hp-pause ${prologue ? 'skip' : ''}" id="pause" aria-label="${T('proto.pause')}">${prologue ? '<span class="lbl" style="font-size:11px">' + T('fight.cinematic.skip') + '</span>' : '<i></i><i></i>'}</button>
       <div class="joy" id="joy" style="display:none"><i></i></div>
       <div id="btns"></div>
@@ -902,6 +902,16 @@ class Hud {
     el.innerHTML = `<div class="h1" style="font-size:${cls === 'big' ? 96 : 60}px;color:${color};text-shadow:0 4px 0 #000">${esc(text)}</div>`;
     this.fx.appendChild(el); setTimeout(() => el.remove(), 1400);
   }
+  // Last breath: says what to do, one glove for every hit that is still needed and a bar with the time left.
+  lastBreath(lb, ok) {
+    const el = this.els.lb;
+    document.getElementById('b-attack').classList.toggle('urge', !!lb);
+    if (!lb) { el.className = 'lastb ' + (ok ? 'ok' : ''); setTimeout(() => { if (el.className !== 'lastb on') el.innerHTML = ''; }, 500); this.lbBar = null; return; }
+    el.innerHTML = `<div class="lastb-t">${T('proto.lastbreath.title')}</div><div class="lastb-s">${T('proto.lastbreath.how', TUNE.lastBreathHits)}</div>
+      <div class="lastb-p">${`<span>${ic('glove')}</span>`.repeat(TUNE.lastBreathHits)}</div><div class="lastb-b"><i></i></div><div class="lastb-n">${T('proto.lastbreath.safe')}</div>`;
+    el.className = 'lastb on'; this.lbBar = el.querySelector('.lastb-b i');
+  }
+  lastBreathHit(n) { const g = this.els.lb.querySelectorAll('.lastb-p span')[n - 1]; if (g) g.className = 'full'; }
   bossIn(a, name) { this.banner(name, 'gold'); }
   screen(lx, lz, y = 2.1) {
     const cam = this.f.r.camera; this.v.set(-lx, y, lz).project(cam);
@@ -984,7 +994,7 @@ class Hud {
       e.wave.textContent = R.guard ? T('game.float.block') : '';
     }
     const lb = f.lastBreath;
-    e.lb.textContent = lb ? T('hud.last_breath_hits', lb.hits, 5, Math.ceil(lb.t)) : '';
+    if (lb && this.lbBar) this.lbBar.style.transform = `scaleX(${Math.max(0, lb.t / TUNE.lastBreathSeconds)})`;
     e.vig.style.opacity = lb ? 0.85 : e.vig.style.opacity === '1' ? 1 : P.hp < P.max * 0.25 ? 0.45 : 0;
     const dt = 1 / 60;
     for (const [k, c] of Object.entries(this.cds)) {

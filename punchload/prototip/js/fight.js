@@ -197,7 +197,7 @@ export class Fight {
       for (const e of this.enemies) if (!e.dead) this.enemyUpdate(e, dt);
       this.separate();
       this.spawnUpdate(dt);
-      this.lastBreathUpdate(dt);
+      this.lastBreathUpdate(rdt);
       this.checkCards();
       if (this.info.prologue) this.prologueUpdate(dt);
     } else if (this.state === 'ko' || this.state === 'won' || this.state === 'lost' || this.state === 'fall') {
@@ -494,7 +494,7 @@ export class Fight {
       this.stats.hits++;
       this.stats.combo++; this.stats.comboT = 1.2; this.stats.maxCombo = Math.max(this.stats.maxCombo, this.stats.combo);
       if (this.stats.combo >= 3) this.ui.combo(this.stats.combo);
-      if (this.lastBreath) { this.lastBreath.hits++; if (this.lastBreath.hits >= TUNE.lastBreathHits) this.endLastBreath(true); }
+      if (this.lastBreath) { this.lastBreath.hits++; this.ui.lastBreathHit(this.lastBreath.hits); if (this.lastBreath.hits >= TUNE.lastBreathHits) this.endLastBreath(true); }
       this.shake = 0.08;
     }
   }
@@ -684,7 +684,7 @@ export class Fight {
 
   resolveEnemyHit(e, c) {
     const P = this.player;
-    if (this.state !== 'fight' || P.hp <= 0 && !this.lastBreath) return;
+    if (this.state !== 'fight' || P.hp <= 0 || this.lastBreath) return; // nobody is knocked out during the last breath
     const reach = c.hit === 'kick' ? TUNE.kickReach : 1.9;
     const dx = P.lx - e.lx, dz = P.lz - e.lz, d = Math.hypot(dx, dz);
     const yaw = e.yawL || 0;
@@ -775,28 +775,36 @@ export class Fight {
   playerDown() {
     const P = this.player;
     if (this.info.prologue) { P.hp = 1; return; }
-    if (!this.lastBreathUsed && !this.mods.cageMatch && this.rival !== undefined) {
-      this.lastBreathUsed = true; P.hp = 1;
-      this.lastBreath = { t: TUNE.lastBreathSeconds, hits: 0 };
-      slowMo(0.4, 0.6);
-      this.ui.banner(T('game.banner.last_breath_hits', TUNE.lastBreathHits), 'red');
+    if (!this.lastBreathUsed && !this.mods.cageMatch) {
+      this.lastBreathUsed = true; P.hp = 1; P.contact = null;
+      // `hold`: the clock waits while the player reads what to do. A started attack is called off, everyone steps back.
+      this.lastBreath = { t: TUNE.lastBreathSeconds, hits: 0, hold: 1.1 };
+      for (const e of this.enemies) if (!e.dead) { e.contact = null; e.ai.plan = []; e.ai.s = 'approach'; e.ai.t = 1.4; if (e.guard) { e.guard = false; e.f.guard(false); } }
+      slowMo(0.25, 1.1); sfx.ko();
+      this.ui.lastBreath(this.lastBreath);
       return;
     }
     this.lose();
   }
 
-  lastBreathUpdate(dt) {
+  lastBreathUpdate(rdt) {
     const lb = this.lastBreath;
     if (!lb) return;
-    lb.t -= dt;
+    if (lb.hold > 0) { lb.hold -= rdt; return; }
+    lb.t -= rdt;
     if (lb.t <= 0) this.endLastBreath(false);
   }
 
   endLastBreath(ok) {
     this.lastBreath = null;
     const P = this.player;
-    if (ok) { P.hp = Math.round(P.max * 0.3); this.ui.banner(T('game.banner.comeback'), 'gold'); sfx.bell(); }
-    else { P.hp = 0; this.lose(); }
+    this.ui.lastBreath(null, ok);
+    if (ok) {
+      P.hp = Math.round(P.max * 0.3); P.iframes = 2;
+      for (const e of this.enemies) if (!e.dead) { const dx = e.lx - P.lx, dz = e.lz - P.lz, d = Math.hypot(dx, dz) || 1; if (d < 4) { this.push(e, dx / d, dz / d, 2); e.ai.s = 'retreat'; e.ai.t = 0.9; } }
+      this.shake = 0.4; slowMo(0.35, 0.5);
+      this.ui.banner(T('game.banner.comeback'), 'gold'); sfx.bell(); sfx.cheer();
+    } else { P.hp = 0; this.lose(); }
   }
 
   lose() {
