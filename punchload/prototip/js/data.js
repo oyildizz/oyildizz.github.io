@@ -1,7 +1,7 @@
 // Game data for the Punchload web prototype. Mirrors the Unity V1 rules in a simplified form.
 export let STR = {};
 export async function loadStrings() {
-  try { STR = await (await fetch('./strings.json?v=20')).json(); } catch (e) { STR = {}; }
+  try { STR = await (await fetch('./strings.json?v=21')).json(); } catch (e) { STR = {}; }
 }
 export function T(key, ...args) {
   let s = STR[key];
@@ -168,7 +168,7 @@ export const TUNE = {
     speed: 3.0, guardSpeed: 0.5, strikeSpeed: 0.6, retreatSpeed: 0.8, dashSpeed: 4.3, dmg: { jab: 6, cross: 8, uppercut: 11, kick: 10 },
     plainOdds: [30, 25, 30, 15, 0], advOdds: [20, 20, 25, 15, 20],
   },
-  lastBreathHits: 5, lastBreathSeconds: 7,
+  lastBreathHits: 5, lastBreathSeconds: 8,
 };
 
 // Clip timing (seconds in the Unity import) from ActionClips.cs; scaled to the GLB clip length at runtime.
