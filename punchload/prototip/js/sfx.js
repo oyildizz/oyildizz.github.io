@@ -9,7 +9,7 @@ const bufs = {}, beds = {};
 let wanted = null; // the music that should be playing
 
 export function fetchSounds() {
-  if (!raw) raw = FILES.map((n) => [n, fetch(`./audio/${n}.mp3?v=18`).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null)]);
+  if (!raw) raw = FILES.map((n) => [n, fetch(`./audio/${n}.mp3?v=19`).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null)]);
 }
 export function unlockAudio() {
   if (!ctx) {
@@ -87,6 +87,7 @@ export const sfx = {
   page() { play('swing2', 0.25, 0.7); },
   tap() { tone(900, 700, 0.04, 0.09, 'triangle'); },
   coin() { tone(1100, 1100, 0.07, 0.08, 'square'); tone(1650, 1650, 0.12, 0.07, 'square', 0.07); },
+  gem() { [784, 1175, 1568].forEach((h, i) => tone(h, h, 0.18, 0.09, 'triangle', i * 0.07)); },
   win() { [523, 659, 784, 1046].forEach((f, i) => tone(f, f, 0.25, 0.1, 'triangle', i * 0.1)); play('cheer', 0.55); },
   // The hall: a real crowd, quiet under the fight and louder when it gets exciting.
   crowd(level) {
