@@ -494,7 +494,7 @@ export class GymRoom {
     this.coach.handWorld(limb === 'L' ? 'R' : 'L', v); v.x -= 0.1; return v;
   }
   land(k, grade, high, limb) {
-    if (k === 'bag') { this.bag.punch(grade === 'perfect' ? 1.35 : grade === 'miss' ? 0.25 : 0.85, high, limb === 'L' ? -1 : 1); return; }
+    if (k === 'bag') { this.bag.punch(grade === 'perfect' ? 1.35 : grade === 'miss' ? 0.25 : 0.85, high, limb === 'L' ? 1 : -1); return; }
     if (grade === 'miss') return;
     if (this.kind === 'neighborhood') this.boardWob = grade === 'perfect' ? 0.25 : 0.14;
     else this.coach.motion.blow(new THREE.Vector3(1, 0, 0), grade === 'perfect' ? 0.4 : 0.25, 'straight');

@@ -1,7 +1,7 @@
 // Game data for the Punchload web prototype. Mirrors the Unity V1 rules in a simplified form.
 export let STR = {};
 export async function loadStrings() {
-  try { STR = await (await fetch('./strings.json?v=22')).json(); } catch (e) { STR = {}; }
+  try { STR = await (await fetch('./strings.json?v=23')).json(); } catch (e) { STR = {}; }
 }
 export function T(key, ...args) {
   let s = STR[key];

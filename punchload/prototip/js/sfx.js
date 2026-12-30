@@ -9,7 +9,7 @@ const bufs = {}, beds = {};
 let wanted = null; // the music that should be playing
 
 export function fetchSounds() {
-  if (!raw) raw = FILES.map((n) => [n, fetch(`./audio/${n}.mp3?v=22`).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null)]);
+  if (!raw) raw = FILES.map((n) => [n, fetch(`./audio/${n}.mp3?v=23`).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null)]);
 }
 export function unlockAudio() {
   if (!ctx) {
