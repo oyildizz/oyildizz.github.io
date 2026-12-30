@@ -64,7 +64,7 @@ function fresh() {
     pass: { season: 1, points: 0, owned: false, claimed: {} }, passGlove: false,
     set: { owned: [], worn: { outfit: -1, hit: -1, move: -1, entrance: -1 }, loopDay: '' },
     album: {}, settings: { sound: true, stick: 'left', vibration: true },
-    history: [], wins: 0, punchKo: 0, streak: 0, bestStreak: 0, adPass: false, owned: {},
+    history: [], wins: 0, punchKo: 0, streak: 0, bestStreak: 0, fastestKo: 0, bestCombo: 0, adPass: false, owned: {},
   };
 }
 let save = (() => { try { const s = JSON.parse(store.get()); if (s && s.v === 2) return upgrade(Object.assign(fresh(), s), s); } catch (e) {} return fresh(); })();
@@ -203,7 +203,7 @@ function topbar() {
   </div>
   <div class="abs row gap14" style="top:22px;right:24px">
     <div class="row gap6 pressable" data-go="store">${ic('bolt')}<span class="body b6 tab">${energyText()}</span></div><div class="sep"></div>
-    <div class="row gap6 pressable" data-go="store"><span class="gold row">${ic('coin')}</span><span class="body b6 tab">${fmt(save.gold)}</span></div><div class="sep"></div>
+    <div class="row gap6 pressable" id="gold"><span class="gold row">${ic('coin')}</span><span class="body b6 tab">${fmt(save.gold)}</span></div><div class="sep"></div>
     <div class="row gap6 pressable" data-go="store"><span class="row" style="color:var(--gem)">${ic('gem')}</span><span class="body b6 tab">${fmt(save.gems)}</span></div><div class="sep"></div>
     <button class="muted row" id="set">${ic('gear', 'l')}</button>
   </div>`;
@@ -211,13 +211,30 @@ function topbar() {
 function wireTop() {
   on('#prof', 'click', () => go('profile'));
   on('#set', 'click', () => go('settings'));
+  on('#gold', 'click', goldModal);
   on('[data-go]', 'click', (e, el) => go(el.dataset.go));
 }
 const NAV = [['gym', 'dumbbell', 'lobby.nav.gym'], ['gear', 'glove', 'lobby.nav.gear'], ['store', 'chest', 'lobby.nav.store'], ['album', 'album', 'lobby.nav.album']];
 // Game-style nav on the lobby: a row of chunky tiles bottom left, under the fighter, instead of an app tab bar.
 function nav() {
-  const badge = (id) => id === 'store' && !save.owned.starter ? '<i class="rail-dot"></i>' : '';
+  const badge = (id) => id === 'gear' && gearReady() ? '<i class="rail-up">\u25b2</i>' : id === 'store' && !save.owned.starter ? '<i class="rail-dot"></i>' : '';
   return `<div class="rail">${NAV.map(([id, icon, k]) => `<a data-nav="${id}" class="rail-tile pressable ${id === 'store' ? 'rt-store' : ''}">${badge(id)}<span class="rail-ic">${ic(icon, 'l')}</span><span class="rail-lbl">${T(k)}</span></a>`).join('')}</div>`;
+}
+// Gold is enough for the next level of something the player wears.
+const gearReady = () => [save.weapon, save.glove, save.skill].some((id) => gearLv(id) < GEAR_MAX_LEVEL && save.gold >= gearCost(gearLv(id)));
+// The gold counter answers "what is this for": the three places that take gold, each one a tap away.
+function goldModal() {
+  const pro = GYMS.find((g) => g.id === 'pro'), up = Math.min(...[save.weapon, save.glove, save.skill].map((id) => (gearLv(id) < GEAR_MAX_LEVEL ? gearCost(gearLv(id)) : Infinity)));
+  const row = (id, icon, title, note, price) => `<button class="statrow pressable goldrow" data-to="${id}">${ic(icon, 'l')}<div class="grow"><div class="body b6">${title}</div><div class="small">${note}</div></div>${price ? `<span class="row gap4 gold">${ic('coin')}<span class="num">${price}</span></span>` : ''}<span class="num">\u203a</span></button>`;
+  modal(`<div class="row"><div class="h2" style="white-space:nowrap">${T('gold.title')}</div><span class="row gap6 gold" style="margin:0 14px">${ic('coin')}<span class="num">${fmt(save.gold)}</span></span><button class="iconbtn ml-auto" id="x">${ic('close')}</button></div>
+    <div class="col gap8" style="margin-top:12px;width:510px">
+      ${row('gear', 'glove', T('gold.gear'), T('gold.gear.note'), up < Infinity ? fmt(up) : '')}
+      ${row('gym', 'dumbbell', T('gold.gym'), gymOpen(pro) ? T('gold.gym.note') : T('gold.gym.locked', pro.at), gymOpen(pro) ? fmt(GEAR_COST[0]) + '+' : '')}
+      ${row('brief', 'target', T('gold.gun'), T('gold.gun.note'), fmt(GUN_PRICE))}
+    </div><div class="small" style="margin-top:10px">${T('gold.source')}</div>`, (m, c) => {
+    on('#x', 'click', c, m);
+    on('[data-to]', 'click', (e, el) => { c(); const to = el.dataset.to; go(to, to === 'brief' ? { level: save.level } : to === 'gym' && gymOpen(pro) ? { gym: 'pro' } : {}); }, m);
+  });
 }
 function wireNav() { on('[data-nav]', 'click', (e, el) => go(el.dataset.nav)); }
 const dailyReady = () => DAILY.some((d) => (save.daily.prog[d.id] || 0) >= d.goal && !save.daily.claimed[d.id]);
@@ -946,6 +963,27 @@ class Hud {
 
 // ---------- after the fight ----------
 const ALBUM_TIER = (i) => (i % 10 === 9 ? 'gold' : i % 10 >= 7 ? 'rare' : 'common');
+const clock = (s) => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+// Personal records (longest win streak, fastest knockout of a one-on-one, highest combo). Saves them and returns the
+// lines of the ones just broken; the very first value of a record is kept quietly.
+function records(r) {
+  const broken = [];
+  if (r.maxCombo > save.bestCombo) {
+    if (save.bestCombo >= 3) broken.push(`${T('record.combo')} ${r.maxCombo}x`);
+    save.bestCombo = r.maxCombo;
+  }
+  if (!r.won) return broken;
+  if (r.info.type !== 'crowd' && (!save.fastestKo || r.secs < save.fastestKo)) {
+    if (save.fastestKo) broken.unshift(`${T('record.fastest')} ${clock(r.secs)}`);
+    save.fastestKo = r.secs;
+  }
+  if (save.streak > save.bestStreak) {
+    if (save.streak >= 3) broken.push(`${T('record.streak')} ${save.streak}`);
+    save.bestStreak = save.streak;
+  }
+  return broken;
+}
+const recordLine = (list) => (list.length ? `<div class="newrec"><b>${T('record.new')}</b><span>${list.slice(0, 2).join(' \u00b7 ')}</span></div>` : '');
 function winLevel(level, r) {
   const L = r.info;
   const first = !save.stars[level];
@@ -955,7 +993,8 @@ function winLevel(level, r) {
   if (night === 'gold') gold *= 3;
   if (first) gold *= 2;
   if (r.cage) gold *= 2;
-  save.streak++; save.bestStreak = Math.max(save.bestStreak, save.streak);
+  save.streak++;
+  const recs = records(r);
   if (save.streak >= 3) gold = Math.round(gold * 1.2);
   const gems = (L.type === 'champion' ? 25 : L.type === 'mini_boss' ? 8 : first ? 3 : 0) + (first ? MOOD_GEMS[L.mood] : 0) + (night === 'gem' ? SURPRISE_GEMS : 0);
   const xp = 30 + L.stage * 4 + L.league * 15;
@@ -972,26 +1011,27 @@ function winLevel(level, r) {
   save.level = Math.min(save.maxLevel, level + 1);
   save.history.unshift({ n: level, won: true, wave: r.wave }); save.history = save.history.slice(0, 8);
   task('clear'); persist();
-  go('result', { level, r, gold, gems, xp, card, cards, first, night });
+  go('result', { level, r, gold, gems, xp, card, cards, first, night, recs });
 }
 function loseLevel(level, r) {
   const L = r.info;
   const gold = 15 + L.stage * 2;
   save.gold += gold; addPass(15);
   const lost = save.streak; save.streak = 0;
+  const recs = records(r);
   save.history.unshift({ n: level, won: false, wave: r.wave }); save.history = save.history.slice(0, 8);
   persist();
-  go('loss', { level, r, gold, lost });
+  go('loss', { level, r, gold, lost, recs });
 }
 
-screens.result = async ({ level, r, gold, gems, xp, card, cards = 1, first, night }) => {
+screens.result = async ({ level, r, gold, gems, xp, card, cards = 1, first, night, recs = [] }) => {
   backdrop('lobby');
   const L = r.info;
   let doubled = false;
   const render = () => {
     mount(`
-      <div class="abs result" style="right:32px;top:14px;width:346px">
-        <div class="lbl ${night ? 'gold' : 'red'}">${night ? T('level.night.' + night) : T('result.kicker.win', T('league.' + L.league))} \u00b7 ${T('brief.title', level)}</div>
+      <div class="abs result ${recs.length ? 'hasrec' : ''}" style="right:32px;top:14px;width:346px">
+        ${recs.length ? recordLine(recs) : `<div class="lbl ${night ? 'gold' : 'red'}">${night ? T('level.night.' + night) : T('result.kicker.win', T('league.' + L.league))} \u00b7 ${T('brief.title', level)}</div>`}
         <div class="row gap12" style="margin-top:8px"><div class="h1">${T('result.title.knockout')}</div><span style="margin-top:6px">${starsHtml(r.stars, 3, 22)}</span></div>
         <div class="row gap8" style="margin-top:10px">
           ${[[T('result.stat.damage'), fmt(r.dmg)], [T('gym.stat.accuracy'), '%' + r.acc], [T('proto.combo'), r.maxCombo + 'x']].map(([k, v]) => `<div class="tile grow"><div class="lbl muted" style="font-size:11px">${k}</div><div class="num" style="margin-top:4px">${v}</div></div>`).join('')}
@@ -1020,7 +1060,7 @@ screens.result = async ({ level, r, gold, gems, xp, card, cards = 1, first, nigh
   if (show.fighter) show.fighter.victory();
 };
 
-screens.loss = ({ level, r, gold, lost }) => {
+screens.loss = ({ level, r, gold, lost, recs = [] }) => {
   const L = r.info;
   no3d(); backdrop('city' + story.cityOf(L.ten));
   const pw = power();
@@ -1032,6 +1072,7 @@ screens.loss = ({ level, r, gold, lost }) => {
       <div class="h1">${T('loss.title')}</div>
       <div class="small" style="margin-top:8px">${esc(sub)}</div>
       ${lost >= 2 ? `<div class="small gold" style="margin-top:6px">${T('loss.streak.ended', lost)}</div>` : ''}
+      ${recordLine(recs)}
       <div class="row gap10" style="margin-top:18px"><div class="tile grow"><div class="lbl muted" style="font-size:11px">${T('loss.power.label')}</div><div class="row gap6" style="margin-top:4px"><span class="num">${pw}</span><span class="small">${T('loss.power.recommended', L.power)}</span></div></div>
         <div class="tile grow"><div class="lbl muted" style="font-size:11px">${T('loss.gold.label')}</div><div class="num gold" style="margin-top:4px">${T('loss.gold.value', gold)}</div></div></div>
       <div class="row gap10" style="margin-top:14px"><button class="btn big grow" id="retry"><span class="num">${T('game.lose.button.retry')}</span><span class="lbl row gap4" style="color:#fff">${ic('bolt')}1</span></button>
@@ -1603,13 +1644,14 @@ screens.profile = async () => {
   backdrop('lobby');
   const punchShare = save.wins ? Math.min(100, Math.round((save.punchKo / Math.max(1, save.punchKo + save.wins * 2)) * 100)) : 50;
   mount(`${header(T('profile.title'))}
-    <div class="abs col gap8" style="right:24px;top:62px;width:360px">
+    <div class="abs col gap8" style="right:24px;top:28px;width:360px">
       <div><div class="h2">${esc(save.nick)}</div><div class="small">Sv ${save.plevel} \u00b7 ${T('lobby.player.line', T('league.' + Math.min(LEAGUE_COUNT - 1, Math.floor((save.maxLevel - 1) / 10))), save.maxLevel)}</div></div>
-      <div class="row gap8">${[[save.wins, 'profile.stat.wins'], [save.punchKo, 'profile.stat.punch_ko'], [save.bestStreak, 'profile.stat.best_streak']].map(([v, k]) => `<div class="tile grow"><div class="num">${v}</div><div class="small">${T(k)}</div></div>`).join('')}</div>
+      <div class="lbl gold" style="margin-top:2px">${T('record.title')}</div>
+      <div class="row gap8 recs">${[[save.bestStreak || '\u2013', 'record.streak'], [save.fastestKo ? clock(save.fastestKo) : '\u2013', 'record.fastest'], [save.bestCombo ? save.bestCombo + 'x' : '\u2013', 'record.combo']].map(([v, k]) => `<div class="tile grow"><div class="num gold">${v}</div><div class="small">${T(k)}</div></div>`).join('')}</div>
       <div class="lbl muted" style="margin-top:4px">${T('profile.style.title')}</div>
       <div class="row gap8"><div class="bar grow" style="height:6px"><i style="width:${punchShare}%"></i></div><span class="small">${T('profile.style.punch', punchShare)} \u00b7 ${T('profile.style.gun', 100 - punchShare)}</span></div>
-      <div class="lbl muted" style="margin-top:4px">${T('profile.recent.title')}</div>
-      <div class="col gap4">${save.history.length ? save.history.slice(0, 4).map((h) => `<div class="row gap8"><span class="lbl ${h.won ? 'teal' : 'red'}" style="width:76px;font-size:11px">${T(h.won ? 'profile.recent.won' : 'profile.recent.lost')}</span><span class="small">${T('profile.recent.detail', h.n, h.wave)}</span></div>`).join('') : `<div class="small">${T('profile.recent.none')}</div>`}</div>
+      <div class="row" style="margin-top:4px"><span class="lbl muted">${T('profile.recent.title')}</span><div class="small ml-auto">${save.wins} ${T('profile.stat.wins')} \u00b7 ${save.punchKo} ${T('profile.stat.punch_ko')}</div></div>
+      <div class="col gap4">${save.history.length ? save.history.slice(0, 3).map((h) => `<div class="row gap8"><span class="lbl ${h.won ? 'teal' : 'red'}" style="width:76px;font-size:11px">${T(h.won ? 'profile.recent.won' : 'profile.recent.lost')}</span><span class="small">${T('profile.recent.detail', h.n, h.wave)}</span></div>`).join('') : `<div class="small">${T('profile.recent.none')}</div>`}</div>
       <button class="btn ghost sm center" id="edit" style="margin-top:6px"><span class="num">${T('profile.edit')}</span></button>
     </div>`);
   on('#back', 'click', () => go('lobby'));

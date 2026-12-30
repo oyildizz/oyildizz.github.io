@@ -493,3 +493,9 @@ input.name{-webkit-user-select:text;user-select:text;touch-action:auto}
 #hud{transition:opacity .25s}#hud.over{opacity:0;pointer-events:none}#hud.over *{pointer-events:none}
 .turned .scroll,.turned .scrollx{touch-action:none}
 .hp-pause.skip{width:84px;margin-left:-42px}
+.rail-up{position:absolute;top:5px;right:9px;font:normal 700 10px/14px Inter;color:#0A0A0C;background:var(--reward);padding:0 4px}
+.goldrow{text-align:left;min-height:52px}
+.recs .tile{position:relative;padding:8px 10px}.recs .small{line-height:14px}
+.newrec{display:flex;align-items:center;gap:8px;margin-top:8px;padding:0 10px 0 0;border:1px solid var(--reward);font:600 12px/24px Inter;white-space:nowrap;overflow:hidden}
+.newrec b{background:var(--reward);color:#0A0A0C;font:italic 800 14px/24px 'Barlow Condensed',sans-serif;letter-spacing:.6px;padding:0 8px}
+.result .newrec{margin-top:0;line-height:20px}.result .newrec b{line-height:20px}.result.hasrec{margin-top:-4px}.result.hasrec .tile{padding:5px 12px}
