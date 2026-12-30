@@ -5,12 +5,15 @@ import { THREE, view, renderer, makeFighter, loadTex, clips } from './engine.js'
 // Shared station layout. The camera looks down +z, so screen right is -x.
 // pos: where the fighter stands; yaw: the way the fighter faces (0 = +z, PI = toward the camera).
 const STATIONS = {
-  bag: { pos: [-3.0, 2.5], yaw: -Math.PI / 2, look: [-3.4, 1.2, 2.5] },
+  bag: { pos: [-3.0, 2.5], yaw: -Math.PI / 2, look: [-3.6, 1.2, 2.5] },
   rope: { pos: [-0.7, 1.6], yaw: Math.PI, look: [-0.7, 1.0, 1.6] },
-  weights: { pos: [1.5, 2.2], yaw: Math.PI, look: [1.5, 0.8, 2.2] },
+  weights: { pos: [2.1, 2.3], yaw: Math.PI * 0.44, look: [1.5, 0.8, 2.2] },
   target: { pos: [3.2, 2.5], yaw: Math.PI / 2, look: [3.6, 1.3, 2.5] },
 };
+// Clip, hand, kind of blow and the height it lands on the bag.
+const HITS = [['Mx_Jab', 'L', 'straight', 1.48], ['Mx_Cross', 'R', 'straight', 1.44], ['Mx_Hook', 'R', 'side', 1.3]];
 export const STATION_KINDS = Object.keys(STATIONS);
+const BAG_AT = 1.04, BOARD_AT = 1.0; // from the feet to the middle of the bag, and to the target
 const DOOR = [4.4, 0.4];
 
 function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
@@ -140,17 +143,44 @@ class Bag {
   constructor(color, leather, x, z, top = 3.8) {
     this.pivot = new THREE.Group(); this.pivot.position.set(x, top, z);
     const chain = cyl(0.012, top - 2.05, std(0x8a8a90, { metalness: 0.8, roughness: 0.35 }), 0, -(top - 2.05) / 2, 0, 6);
-    const body = cyl(0.24, 1.15, std(color, { map: leather || null, roughness: 0.55 }), 0, -(top - 1.45), 0, 28);
-    const cap = cyl(0.245, 0.08, std(0x111114), 0, -(top - 2.03), 0, 28);
-    const band = cyl(0.246, 0.06, std(0x0d0d10), 0, -(top - 1.0), 0, 28);
-    this.pivot.add(chain, body, cap, band);
-    this.angle = 0; this.vel = 0;
+    // The bag hangs on its chain: two swings, the chain from the rail and the leather from its ring.
+    this.top = top; this.sack = new THREE.Group(); this.sack.position.y = -(top - 2.05);
+    this.skin = cyl(0.24, 1.15, std(color, { map: leather || null, roughness: 0.55 }), 0, -0.6, 0, 36);
+    this.skin.geometry = new THREE.CylinderGeometry(0.24, 0.24, 1.15, 36, 12); this.flat = this.skin.geometry.attributes.position.array.slice();
+    this.sack.add(this.skin, cyl(0.245, 0.08, std(0x111114), 0, -0.02, 0, 28), cyl(0.246, 0.05, std(0x0d0d10), 0, -1.14, 0, 28));
+    this.pivot.add(chain, this.sack);
+    this.angle = 0; this.vel = 0; this.tip = 0; this.tipV = 0; this.spin = 0; this.spinV = 0; this.dent = 0; this.dentAt = -0.6; this.dentSide = 1;
   }
-  punch(force) { this.vel -= force; }
+  // `force` 0.3 light .. 1.5 heavy, `height` where the glove lands, `side` turns it. The fighter stands on the +x side.
+  punch(force, height = 1.4, side = 0) {
+    this.vel -= force * 0.62; this.tipV += force * (1.35 - height) * 2.4 - force * 0.7; this.spinV += side * force * 2.2;
+    this.dent = Math.min(0.06, 0.03 + force * 0.02); this.dentAt = height - 2.05;
+  }
+  // The point of the leather that faces the fighter, at a height, in the world.
+  face(height, out) {
+    this.pivot.updateMatrixWorld(true);
+    return this.sack.localToWorld(out.set(0.24 * Math.cos(this.spin), height - 2.05, 0.24 * Math.sin(this.spin)));
+  }
   update(dt) {
-    this.vel += (-this.angle * 26 - this.vel * 2.4) * dt;
-    this.angle += this.vel * dt;
-    this.pivot.rotation.z = this.angle;
+    const n = Math.max(1, Math.ceil(dt / 0.01)), h = dt / n;
+    for (let i = 0; i < n; i++) {
+      // A sixty kilo bag: slow, and most of the swing is gone when it comes back.
+      this.vel += (-this.angle * 13 - this.vel * 4.4) * h; this.angle += this.vel * h;
+      if (this.angle > 0.012) { this.angle = 0.012; this.vel = Math.min(0, this.vel) * 0.2; } // never past the hanging point towards the fighter
+      this.tipV += (-this.tip * 60 - this.tipV * 6) * h; this.tip += this.tipV * h;
+      if (this.tip > 0.03) { this.tip = 0.03; this.tipV = Math.min(0, this.tipV); }
+      this.spinV += (-this.spin * 9 - this.spinV * 2.4) * h; this.spin += this.spinV * h;
+    }
+    this.pivot.rotation.z = this.angle; this.sack.rotation.z = this.tip; this.sack.rotation.y = this.spin;
+    if (this.dent > 0 || this.dented) {
+      this.dent = Math.max(0, this.dent - dt * 0.28); this.dented = this.dent > 0;
+      const p = this.skin.geometry.attributes.position, c = Math.cos(this.spin), s = Math.sin(this.spin);
+      for (let i = 0; i < p.count; i++) {
+        const x = this.flat[i * 3], y = this.flat[i * 3 + 1], z = this.flat[i * 3 + 2], a = Math.max(0, (x * c + z * s) / 0.24), d = this.dent * a * a * a * Math.exp(-(((y - 0.6 - this.dentAt) / 0.16) ** 2));
+        p.setX(i, x - c * d); p.setZ(i, z - s * d);
+      }
+      p.needsUpdate = true;
+    }
   }
 }
 
@@ -170,7 +200,7 @@ class Rope {
     const f = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
     const down = new THREE.Vector3(0, -1, 0);
     const side = R.clone().sub(L).setY(0).normalize();
-    const reach = (L.y + R.y) / 2 + 0.04;
+    const reach = (L.y + R.y) / 2 - fighter.root.position.y - 0.012; // brushes the floor, never goes under it
     const dir = down.clone().multiplyScalar(Math.cos(theta)).addScaledVector(f, -Math.sin(theta));
     const pts = [];
     for (let i = 0; i <= 16; i++) {
@@ -216,7 +246,7 @@ export class GymRoom {
     this.walk = null; this.station = null; this.t = 0;
     this.events = []; this.ropeTheta = 0; this.ropeHop = 0; this.drillKind = null; this.auto = false;
     this.rope = null; this.bag = null; this.board = null; this.boardWob = 0; this.extraBags = [];
-    this.near = false; this.autoBeat = 0; this.combo = 0; this.weightFill = 0;
+    this.autoBeat = 0; this.combo = 0; this.weightFill = 0;
   }
   // Builds the room for `kind` and puts the fighter at the door. Returns true when anything was rebuilt.
   async open(kind, fighterName, fighterOpts) {
@@ -229,12 +259,12 @@ export class GymRoom {
       this.fighterKey = key; this.scene.add(this.fighter.root); fresh = true;
     }
     if (!this.coach) {
-      this.coach = await makeFighter('Coach', { glove: 0x24222B });
+      this.coach = await makeFighter('Coach', { stance: 'tank', glove: 0x24222B });
       this.scene.add(this.coach.root);
     }
     const st = STATIONS.target;
     this.coach.root.visible = kind !== 'neighborhood';
-    this.coach.root.position.set(st.pos[0] + 1.0, 0, st.pos[1]);
+    this.coach.root.position.set(st.pos[0] + 1.12, 0, st.pos[1]);
     this.coach.face(-Math.PI / 2, true);
     this.coachGuard();
     this.board.visible = kind === 'neighborhood';
@@ -288,7 +318,7 @@ export class GymRoom {
     sign.position.set(kind === 'camp' ? 1.2 : 1.4, 2.55, BACK - 0.08); sign.rotation.y = Math.PI; g.add(sign);
     const spill = new THREE.PointLight(new THREE.Color(th.neon), 9, 5, 1.6); spill.position.set(1.4, 2.5, BACK - 0.9); g.add(spill);
     // Station props.
-    this.bag = new Bag(th.bag, leather, STATIONS.bag.pos[0] - 0.62, STATIONS.bag.pos[1]);
+    this.bag = new Bag(th.bag, leather, STATIONS.bag.pos[0] - BAG_AT, STATIONS.bag.pos[1]);
     g.add(this.bag.pivot);
     this.extraBags = [];
     for (const [x, z, c] of kind === 'pro' ? [[-5.4, 4.3, 0x1c1c21], [-6.7, 4.3, 0x7a1b1e], [-4.1, 4.3, 0x1c1c21]] : [[-5.4, 4.2, kind === 'camp' ? 0x1c1c21 : 0x3a2a22]]) {
@@ -300,10 +330,11 @@ export class GymRoom {
     const disc0 = cyl(0.82, 0.03, std(0x141417, { roughness: 0.8 }), rp[0], 0.015, rp[1], 40); g.add(disc0);
     const ring0 = new THREE.Mesh(new THREE.TorusGeometry(0.82, 0.014, 8, 48), std(th.accent, { roughness: 0.4 })); ring0.rotation.x = Math.PI / 2; ring0.position.set(rp[0], 0.03, rp[1]); g.add(ring0);
     const wp = STATIONS.weights.pos;
-    g.add(box(1.25, 0.03, 2.4, std(0x0e0e11, { roughness: 0.9 }), wp[0], 0.012, wp[1] + 0.5), box(1.1, 0.03, 2.25, std(th.mat, { roughness: 0.85 }), wp[0], 0.022, wp[1] + 0.5));
+    const mat = new THREE.Group(); mat.position.set(wp[0], 0, wp[1]); mat.rotation.y = STATIONS.weights.yaw + Math.PI; g.add(mat);
+    mat.add(box(1.25, 0.03, 2.4, std(0x0e0e11, { roughness: 0.9 }), 0, 0.012, 0.5), box(1.1, 0.03, 2.25, std(th.mat, { roughness: 0.85 }), 0, 0.022, 0.5));
     // Target on a stand (neighborhood); the other gyms have the coach with the pads.
     const t = STATIONS.target;
-    this.board = new THREE.Group(); this.board.position.set(t.pos[0] + 0.78, 1.42, t.pos[1]);
+    this.board = new THREE.Group(); this.board.position.set(t.pos[0] + BOARD_AT, 1.42, t.pos[1]);
     const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.05, 32), [std(0x2a2a2e), new THREE.MeshStandardMaterial({ map: targetTex(), roughness: 0.7 }), std(0x2a2a2e)]);
     disc.rotation.z = Math.PI / 2; disc.castShadow = true; this.board.add(disc);
     this.board.add(cyl(0.025, 1.42, metal, 0.05, -0.71, 0, 8), cyl(0.22, 0.04, std(0x18181b), 0.05, -1.4, 0, 16));
@@ -424,23 +455,22 @@ export class GymRoom {
   startDrill(kind, auto = false) {
     this.drillKind = kind; this.auto = auto; this.autoBeat = 0.35; this.ropeTheta = 0;
     const f = this.fighter;
-    for (const gl of f.gloves) gl.visible = !(kind === 'rope' || kind === 'weights');
+    f.bareHands(kind === 'rope' || kind === 'weights');
+    f.root.position.y = kind === 'rope' ? 0.03 : kind === 'weights' ? 0.037 : 0; // on the platform, on the mat
     if (kind === 'rope') {
       f.setBase('Gym_JumpRope', auto ? 1 : 0, 0.15);
       this.rope.visible = true;
     } else if (kind === 'weights') {
       f.setBase('Gym_PushUp', auto ? 1 : 0.4, 0.25);
-    } else if (kind === 'bag' && auto) {
-      f.setBase('Gym_PunchBag', 1, 0.2);
     } else {
-      f.setBase('Mx_Idle', 1, 0.15);
+      f.setBase('Guard', 1, 0.15);
     }
   }
   stopDrill() {
     if (!this.fighter) return;
-    this.drillKind = null; this.auto = false;
+    this.drillKind = null; this.auto = false; this.fighter.root.position.y = 0;
     if (this.rope) this.rope.visible = false;
-    for (const gl of this.fighter.gloves) gl.visible = true;
+    this.fighter.bareHands(false);
     if (!this.walk) this.fighter.setBase('Mx_Idle', 1, 0.25);
   }
   // A judged tap on the station. grade: 'perfect' | 'good' | 'miss'.
@@ -448,18 +478,26 @@ export class GymRoom {
     const f = this.fighter, k = this.drillKind;
     if (k === 'bag' || k === 'target') {
       this.combo = (this.combo + 1) % 3;
-      const name = k === 'target' ? (this.combo % 2 ? 'Mx_Jab' : 'Mx_Cross') : ['Mx_Jab', 'Mx_Cross', 'Mx_Hook'][this.combo];
-      f.strike(name, 0.11, 0.12);
-      this.events.push({ at: this.t + 0.11, fn: () => this.land(k, grade) });
+      const [name, limb, kind, high] = k === 'target' ? (this.combo % 2 ? HITS[0] : HITS[1]) : HITS[this.combo];
+      f.strike(name, 0.13, 0.16);
+      f.motion.strikeAt(limb, 0.13, () => this.hitPoint(k, limb, high), kind);
+      this.events.push({ at: this.t + 0.13, fn: () => this.land(k, grade, high, limb) });
     } else if (k === 'rope' && grade === 'miss') {
       f.hit('Mx_HitBody', false, false);
     }
   }
-  land(k, grade) {
+  // The place the glove goes to: the leather of the bag, the middle of the target or the coach's pad.
+  hitPoint(k, limb, high) {
+    const v = this.hitV || (this.hitV = new THREE.Vector3());
+    if (k === 'bag') return this.bag.face(high, v);
+    if (this.kind === 'neighborhood') return v.copy(this.board.position).setX(this.board.position.x - 0.04);
+    this.coach.handWorld(limb === 'L' ? 'R' : 'L', v); v.x -= 0.1; return v;
+  }
+  land(k, grade, high, limb) {
+    if (k === 'bag') { this.bag.punch(grade === 'perfect' ? 1.35 : grade === 'miss' ? 0.25 : 0.85, high, limb === 'L' ? -1 : 1); return; }
     if (grade === 'miss') return;
-    if (k === 'bag') this.bag.punch(grade === 'perfect' ? 1.5 : 0.85);
-    else if (this.kind === 'neighborhood') this.boardWob = grade === 'perfect' ? 0.25 : 0.14;
-    else { this.coach.hit('Mx_HitBody', false, false); this.events.push({ at: this.t + 0.3, fn: () => this.coachGuard() }); }
+    if (this.kind === 'neighborhood') this.boardWob = grade === 'perfect' ? 0.25 : 0.14;
+    else this.coach.motion.blow(new THREE.Vector3(1, 0, 0), grade === 'perfect' ? 0.4 : 0.25, 'straight');
   }
   // Rope phase from the drill's beats: the rope passes under the feet on each beat.
   setRope(t, beats) {
@@ -487,7 +525,7 @@ export class GymRoom {
   }
   anchor(kind) {
     if (kind === 'bag') return new THREE.Vector3(this.bag.pivot.position.x, 1.45, this.bag.pivot.position.z);
-    if (kind === 'target') return this.kind === 'neighborhood' ? this.board.position.clone() : new THREE.Vector3(STATIONS.target.pos[0] + 0.7, 1.4, STATIONS.target.pos[1]);
+    if (kind === 'target') return this.kind === 'neighborhood' ? this.board.position.clone() : new THREE.Vector3(STATIONS.target.pos[0] + 0.75, 1.4, STATIONS.target.pos[1]);
     const s = STATIONS[kind];
     return new THREE.Vector3(s.pos[0], kind === 'rope' ? 0.15 : 0.5, s.pos[1]);
   }
@@ -523,22 +561,11 @@ export class GymRoom {
     } else if (k === 'weights' && !this.auto) {
       const a = f.actions.Gym_PushUp;
       if (a) a.timeScale = 0.25 + this.weightFill * 1.6;
-    } else if (this.auto && (k === 'target' || (k === 'bag' && !clips.Gym_PunchBag))) {
+    } else if (this.auto && (k === 'target' || k === 'bag')) {
       this.autoBeat -= dt;
-      if (this.autoBeat <= 0) { this.autoBeat = 0.55; this.strike('good'); }
+      if (this.autoBeat <= 0) { this.autoBeat = k === 'bag' && this.combo === 1 ? 0.8 : 0.42; this.strike('good'); }
     }
     f.update(dt);
-    // The bag swings when a glove comes close to it (clip punches and tap punches alike).
-    if (k === 'bag') {
-      const bp = this.bag.pivot.position;
-      let close = false;
-      for (const side of ['L', 'R']) {
-        const h = f.handWorld(side, new THREE.Vector3());
-        if (Math.hypot(h.x - bp.x, h.z - bp.z) < 0.36 && h.y > 0.9) close = true;
-      }
-      if (close && !this.near && this.auto) this.bag.punch(1.0);
-      this.near = close;
-    }
     this.rope.update(f, this.ropeTheta);
     if (this.coach.root.visible) this.coach.update(dt);
     this.bag.update(dt);

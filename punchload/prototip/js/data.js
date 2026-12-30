@@ -1,7 +1,7 @@
 // Game data for the Punchload web prototype. Mirrors the Unity V1 rules in a simplified form.
 export let STR = {};
 export async function loadStrings() {
-  try { STR = await (await fetch('./strings.json?v=21')).json(); } catch (e) { STR = {}; }
+  try { STR = await (await fetch('./strings.json?v=22')).json(); } catch (e) { STR = {}; }
 }
 export function T(key, ...args) {
   let s = STR[key];
@@ -28,6 +28,22 @@ export const RIVAL_BODY = {
   '4_0': 'ChampionMarseille', '4_1': 'FighterA', '4_2': 'ChampionRio', '4_3': 'FighterD', '4_4': 'FighterD', '4_5': 'FighterD',
   Dewi: 'FighterD', Kerem: 'FighterA', Armored: 'ChampionMarseille', Elite: 'ChampionBerlin',
 };
+// What kind of fighter each of them is: the build of the body (builds.js) and the way they stand and move (motion.js).
+const TYPE_LOOK = {
+  boxer: { build: 'athlete', stance: 'boxer' }, tank: { build: 'tank', stance: 'tank' }, brawler: { build: 'brawler', stance: 'brawler' },
+  tall: { build: 'tall', stance: 'tall' }, quick: { build: 'quick', stance: 'quick' }, champion: { build: 'champion', stance: 'boxer' },
+};
+const RIVAL_TYPE = {
+  '0_0': 'boxer', '0_1': 'tank', '0_2': 'tall', '0_3': 'quick', '0_4': 'boxer', '0_5': 'tall',
+  '1_0': 'tank', '1_1': 'brawler', '1_2': 'quick', '1_3': 'tall', '1_4': 'quick', '1_5': 'boxer',
+  '2_0': 'brawler', '2_1': 'tank', '2_2': 'tall', '2_3': 'quick', '2_4': 'tall', '2_5': 'boxer',
+  '3_0': 'quick', '3_1': 'boxer', '3_2': 'brawler', '3_3': 'boxer', '3_4': 'quick', '3_5': 'tall',
+  '4_0': 'tank', '4_1': 'tall', '4_2': 'brawler', '4_3': 'quick', '4_4': 'boxer', '4_5': 'quick',
+  Dewi: 'champion', Kerem: 'champion', Armored: 'tank', Elite: 'champion',
+  ChampionIstanbul: 'tank', ChampionBerlin: 'champion', ChampionRio: 'champion', ChampionMarseille: 'brawler',
+};
+export const rivalType = (look, body) => RIVAL_TYPE[look || body] || 'boxer';
+export const typeLook = (type) => TYPE_LOOK[type] || TYPE_LOOK.boxer;
 export const CHAMPION_LOOK = [null, null, null, null, 'Dewi', 'Kerem'];
 // A crowd's plain fighters are the city's lean men, the quick ones its women; the armored one reads the same everywhere.
 export const crowdLooks = (city) => ({
@@ -149,11 +165,13 @@ export const TUNE = {
   comboWindow: 0.75,
   // After the 4th punch of a chain the player is open for a moment; brings the punch rate near the game's 2.5 a second.
   comboRecover: 0.4,
+  // Where a striker plants the feet: this far from the rival, at most `step` metres away from where they stood.
+  closeTo: 1.02, closeKick: 1.3, step: 1.25, rivalStep: 0.6,
   punch: [
-    { clip: 'Mx_Jab', dmg: 7, contact: 0.12, stay: 0.22, name: 'jab' },
-    { clip: 'Mx_Cross', dmg: 9, contact: 0.14, stay: 0.24, name: 'cross' },
-    { clip: 'Mx_Hook', dmg: 12, contact: 0.17, stay: 0.26, name: 'hook' },
-    { clip: 'Mx_Uppercut', dmg: 16, contact: 0.2, stay: 0.32, name: 'uppercut' },
+    { clip: 'Mx_Jab', dmg: 7, contact: 0.12, stay: 0.2, name: 'jab', limb: 'L', kind: 'straight' },
+    { clip: 'Mx_Cross', dmg: 9, contact: 0.14, stay: 0.22, name: 'cross', limb: 'R', kind: 'straight' },
+    { clip: 'Mx_Hook', dmg: 12, contact: 0.17, stay: 0.22, name: 'hook', limb: 'R', kind: 'side' },
+    { clip: 'Mx_Uppercut', dmg: 16, contact: 0.2, stay: 0.2, name: 'uppercut', limb: 'L', kind: 'up' },
   ],
   kick: { clip: 'Mx_Kick', dmg: 9, contact: 0.2, stay: 0.32, cooldown: 2.6 },
   dash: { dist: 3.6, time: 0.2, iframes: 0.28, cooldown: 1.2 },
