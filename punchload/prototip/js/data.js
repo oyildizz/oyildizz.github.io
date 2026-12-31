@@ -21,10 +21,10 @@ export const CHAMPION_MODEL = ['ChampionIstanbul', 'ChampionBerlin', 'ChampionRi
 // Every named rival is a person of their own: a body of people.js in their own colours (RIVAL_KIT).
 // Ids: <city>_<place in CITY_NAMES>; Dewi and Kerem are the champions of Jakarta and the island.
 export const RIVAL_BODY = {
-  '0_0': 'FighterA', '0_1': 'ChampionMarseille', '0_2': 'RivalNorth', '0_3': 'FighterD', '0_4': 'RivalFreya', '0_5': 'FighterD',
-  '1_0': 'RivalVeteran', '1_1': 'ChampionBerlin', '1_2': 'RivalNorth', '1_3': 'RivalFreya', '1_4': 'FighterD', '1_5': 'RivalFreya',
-  '2_0': 'ChampionRio', '2_1': 'ChampionMarseille', '2_2': 'ChampionRio', '2_3': 'RivalNoor', '2_4': 'FighterD', '2_5': 'RivalNoor',
-  '3_0': 'FighterA', '3_1': 'RivalNorth', '3_2': 'RivalVeteran', '3_3': 'FighterD', '3_4': 'RivalFreya', '3_5': 'RivalNoor',
+  '0_0': 'RivalStreet', '0_1': 'ChampionMarseille', '0_2': 'RivalNorth', '0_3': 'RivalRuby', '0_4': 'RivalFreya', '0_5': 'RivalRuby',
+  '1_0': 'RivalVeteran', '1_1': 'ChampionBerlin', '1_2': 'RivalNorth', '1_3': 'RivalFreya', '1_4': 'RivalRuby', '1_5': 'RivalFreya',
+  '2_0': 'ChampionRio', '2_1': 'ChampionMarseille', '2_2': 'ChampionRio', '2_3': 'RivalNoor', '2_4': 'RivalRuby', '2_5': 'RivalNoor',
+  '3_0': 'RivalStreet', '3_1': 'RivalNorth', '3_2': 'RivalVeteran', '3_3': 'RivalRuby', '3_4': 'RivalFreya', '3_5': 'RivalNoor',
   '4_0': 'ChampionIstanbul', '4_1': 'RivalEast', '4_2': 'RivalEast', '4_3': 'RivalMei', '4_4': 'RivalMei', '4_5': 'RivalMei',
   Dewi: 'RivalMei', Kerem: 'ChampionBerlin', Armored: 'ChampionMarseille', Elite: 'RivalVeteran',
 };
@@ -124,7 +124,7 @@ const KIT = [0xB3121C, 0xFF9500, 0xE7C531, 0x0E8A4C, 0x3DA89F, 0x1C6FB5, 0x6B3FA
 export const OUTFITS = ['bare', 'vest', 'own'];
 // How the player is built. Looks only: reach, speed and strength come from the gym.
 export const PLAYER_BUILDS = ['quick', 'athlete', 'brawler', 'tank', 'tall'];
-export const START_KIT = { top: 'bare', ink: false, build: 'athlete' };
+export const START_KIT = { top: 'own', ink: false, build: 'athlete' };
 export const LOOK_COLORS = {
   skin: [0xF0C4A4, 0xE2AE88, 0xCF9A72, 0xB57A50, 0x8F5B3A, 0x64402B],
   hair: [0x15110F, 0x3A2116, 0x7A4A22, 0xD9B26A, 0x9C3A1C, 0x8A8783, 0x3D6FB8, 0xC43A6B],

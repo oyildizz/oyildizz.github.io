@@ -3,7 +3,7 @@ import {
   T, loadStrings, levelInfo, rivalHealth, LEAGUE_COUNT, LEVELS_PER_LEAGUE, MODELS, LOOK_COLORS, GLOVES, WEAPONS, SKILLS, STORE,
   TUNE, PASS_TIERS, PASS_POINTS_PER_TIER, passReward, passLook, outfitColors, seasonSet, isCosmetic, OUTFIT_TIERS, SEASON_MAIN, HIT_TINTS, ALBUM_KEYS, MOODS, MOOD_GOLD, MOOD_GEMS, SURPRISE_GEMS, GYM_STATS, DAILY, CARDS, crowdLooks, rivalLook, playerLook, OUTFITS, PLAYER_BUILDS, START_KIT,
 } from './data.js';
-import { THREE, startLoop, facePicture, loadCore, manager, Showcase, PEOPLE, KIT_COLORS, view, renderer, preloadBody, loadRingAssets } from './engine.js';
+import { THREE, startLoop, facePicture, loadCore, manager, Showcase, PEOPLE, ORIGINALS, KIT_COLORS, view, renderer, preloadBody, loadRingAssets } from './engine.js';
 import { Fight, warmUp } from './fight.js';
 import { sfx, unlockAudio, setSound, setMusic, playMusic, fetchSounds, soundState } from './sfx.js';
 import * as story from './story.js';
@@ -55,7 +55,7 @@ const store = {
 const today = () => new Date().toISOString().slice(0, 10);
 function fresh() {
   return {
-    v: 2, prologueDone: false, charDone: false, model: 'FighterA', paint: null, kit: { ...START_KIT }, nick: '',
+    v: 2, asMade: 1, prologueDone: false, charDone: false, model: 'FighterA', paint: null, kit: { ...START_KIT }, nick: '',
     level: 1, maxLevel: 1, story: 0, stars: {}, attempts: {},
     gold: 300, gems: 50, energy: 5, energyMax: 5, energyAt: Date.now(), gunCharges: 3,
     xp: 0, plevel: 1,
@@ -80,6 +80,8 @@ let save = (() => { try { const s = JSON.parse(store.get()); if (s && s.v === 2)
 function upgrade(s, old) {
   if (old.story == null) s.story = Math.max(0, story.reached(s.maxLevel) - 1);
   if (s.model === 'Mannequin') { s.model = 'FighterA'; s.paint = { top: { orange: 0xFF9500, teal: 0x3DA89F, white: 0xE8E6EE, yellow: 0xE7C531 }[s.outfit] || 0xFF9500 }; }
+  // The uploaded fighters are back: whoever never picked clothes gets them as they were made.
+  if (!old.asMade) { s.asMade = 1; const k = s.kit || {}; if (s.model.startsWith('Fighter') && !s.paint && k.top === 'bare' && !k.ink) s.kit = { ...k, top: 'own' }; }
   if (!old.cardLv) { // copies past what a card can use turn into gold once
     ALBUM_KEYS.forEach((k, i) => { s.gold += Math.max(0, (s.album[k] || 0) - 1 - CARD_NEED(i)) * CARD_GOLD[ALBUM_TIER(i)]; });
   }
@@ -411,6 +413,8 @@ screens.character = async ({ first } = {}) => {
   const any = (a) => a[Math.floor(Math.random() * a.length)];
   const draft = { model: save.model, paint: { ...(save.paint || {}) }, kit: { ...START_KIT, ...(save.kit || {}) }, nick: save.nick || any(NICKS) };
   const woman = () => draft.model === 'FighterD';
+  // The uploaded fighters in their own clothes: the parts they were made with, each "as made" until a colour is picked.
+  const asMade = () => !!ORIGINALS[draft.model] && draft.kit.top === 'own', born = () => PEOPLE[draft.model] || ORIGINALS[draft.model];
   const STEPS = [['fighter', 'glove'], ['body', 'dumbbell'], ['head', 'spark'], ['outfit', 'robe']];
   const VIEW = { fighter: 'full', body: 'full', head: 'head', outfit: 'full' };
   let step = first ? 'fighter' : save.lookStep || 'fighter';
@@ -423,10 +427,10 @@ screens.character = async ({ first } = {}) => {
       <div class="row gap8 lk-foot"><button class="btn ghost" id="random"><span class="num">${T('character.button.random')}</span></button><button class="btn grow" id="ok"><span class="num">${T(first ? 'character.button.continue' : 'character.button.save')}</span><span class="num">\u203a</span></button></div></div>`);
   const paint = () => (Object.keys(draft.paint).length ? { ...draft.paint } : null);
   const swatches = (p, name) => {
-    const kitOwn = p !== 'skin' && p !== 'hair', now = draft.paint[p] == null ? null : draft.paint[p];
+    const kitOwn = p !== 'skin' && p !== 'hair' && !asMade(), now = draft.paint[p] == null ? null : draft.paint[p];
     // The first swatch is the kit's own colour; on skin and hair it is the one this fighter was born with.
     const list = kitOwn ? [KIT_COLORS[p], ...LOOK_COLORS[p].filter((c) => c !== KIT_COLORS[p])] : [null, ...LOOK_COLORS[p]];
-    return `<div class="lk-row"><span class="lbl">${name}</span><div class="lk-sws">${list.map((c, i) => `<button class="lk-sw ${now === c || (kitOwn && now === null && i === 0) ? 'on' : ''} " data-p="${p}" data-c="${c == null ? '' : c}" style="--c:${hex(c == null ? PEOPLE[draft.model][p === 'skin' ? 'tone' : 'hairColor'] : c)}"></button>`).join('')}</div></div>`;
+    return `<div class="lk-row"><span class="lbl">${name}</span><div class="lk-sws">${list.map((c, i) => `<button class="lk-sw ${now === c || (kitOwn && now === null && i === 0) ? 'on' : ''} ${c == null && p !== 'skin' && p !== 'hair' ? 'own' : ''}" data-p="${p}" data-c="${c == null ? '' : c}" ${c == null && p !== 'skin' && p !== 'hair' ? '' : `style="--c:${hex(c == null ? born()[p === 'skin' ? 'tone' : 'hairColor'] : c)}"`}></button>`).join('')}</div></div>`;
   };
   const wears = () => OUTFITS.filter((o) => !(woman() && o === 'vest'));
   const PAGE = {
@@ -434,10 +438,10 @@ screens.character = async ({ first } = {}) => {
     body: () => `<div class="lbl muted">${T('character.build.title')}</div>
       <div class="lk-builds">${PLAYER_BUILDS.map((b) => `<button class="lk-build ${draft.kit.build === b ? 'on' : ''}" data-build="${b}"><img src="./img/hero/build-${b}.webp" alt=""><span class="rail-lbl">${T('character.build.' + b)}</span></button>`).join('')}</div>
       <div class="small">${T('character.build.note')}</div>
-      <div class="row lk-ink"><span class="lbl muted grow">${T('character.ink.title')}</span>${[false, true].map((v) => `<button class="lk-chip ${!!draft.kit.ink === v ? 'on' : ''}" data-ink="${v ? 1 : ''}"><span class="num">${T('character.ink.' + (v ? 'on' : 'off'))}</span></button>`).join('')}</div>`,
+      ${asMade() ? '' : `<div class="row lk-ink"><span class="lbl muted grow">${T('character.ink.title')}</span>${[false, true].map((v) => `<button class="lk-chip ${!!draft.kit.ink === v ? 'on' : ''}" data-ink="${v ? 1 : ''}"><span class="num">${T('character.ink.' + (v ? 'on' : 'off'))}</span></button>`).join('')}</div>`}`,
     head: () => `<div class="lk-rows big">${swatches('skin', T('character.color.skin'))}${swatches('hair', T('character.color.hair'))}</div>`,
     outfit: () => `<div class="lk-wears">${wears().map((o) => `<button class="lk-wear ${draft.kit.top === o ? 'on' : ''}" data-wear="${o}"><img src="./img/hero/${draft.model}-${o}.webp" alt=""><span class="num">${T('character.wear.' + o)}</span></button>`).join('')}</div>
-      <div class="lk-rows">${[['bottom', 'shorts'], ['trim', 'trim'], ['boot', 'boot'], ...(draft.kit.top !== 'bare' || woman() ? [['top', draft.kit.top === 'own' ? 'jacket' : woman() ? 'top' : 'vest']] : [])].map(([p, n]) => swatches(p, T('character.color.' + n))).join('')}</div>`,
+      <div class="lk-rows">${(asMade() ? ['top', 'bottom', 'trim'].map((p) => [p, p]) : [['bottom', 'shorts'], ['trim', 'trim'], ['boot', 'boot'], ...(draft.kit.top !== 'bare' || woman() ? [['top', draft.kit.top === 'own' ? 'jacket' : woman() ? 'top' : 'vest']] : [])]).map(([p, n]) => swatches(p, T('character.color.' + n))).join('')}</div>`,
   };
   const body = () => {
     ui.querySelectorAll('[data-step]').forEach((el) => el.classList.toggle('on', el.dataset.step === step));

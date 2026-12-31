@@ -78,7 +78,10 @@ export class Fight {
       ref.gloves.forEach((g) => (g.visible = false)); coach.gloves.forEach((g) => (g.visible = false));
       ref.setBase('Idle_Loop'); coach.setBase('Idle_Talking_Loop');
       ref.root.position.set(wx(-12.6), -0.6, 7.6); ref.face(Math.PI * 0.85, true);
-      coach.root.position.set(wx(-12.4), -0.6, -7.9); coach.face(-Math.PI * 0.2, true);
+      // The referee works inside the ring in a duel; the coach shouts from the far corner, where the camera sees him.
+      this.ref = this.info.type === 'crowd' || this.info.prologue ? null : { f: ref, x: wx(-3), z: 4.6 };
+      if (this.ref) ref.root.position.set(this.ref.x, 0, this.ref.z);
+      coach.root.position.set(wx(-6.4), -0.6, 7.7); coach.face(Math.PI * 0.85, true);
       this.crew = [ref, coach]; this.crew.forEach((c) => this.r.scene.add(c.root));
     } catch (e) { this.crew = []; }
     const I = this.info;
@@ -226,7 +229,24 @@ export class Fight {
       a.f.root.position.set(wx(a.lx), 0, a.lz);
       a.f.update(dt);
     }
+    this.refStep(dt);
     if (this.crew) for (const c of this.crew) c.update(dt);
+  }
+
+  // The referee keeps to the far side of the two fighters, a little to the side, and walks along as they move.
+  refStep(dt) {
+    const R = this.ref; if (!R || !this.rival || !dt) return;
+    const P = this.player, turn = this.camTurn || 0, mx = (wx(P.lx) + wx(this.rival.lx)) / 2, mz = (P.lz + this.rival.lz) / 2;
+    let gx = mx - Math.sin(turn) * 2.7 + Math.cos(turn) * 1.5, gz = mz + Math.cos(turn) * 2.7 + Math.sin(turn) * 1.5;
+    gx = clamp(gx, -TUNE.arenaX, TUNE.arenaX); gz = clamp(gz, -TUNE.arenaZ, TUNE.arenaZ);
+    // Never in the way of a fighter, whatever corner they are in.
+    for (const a of [P, this.rival]) { const dx = gx - wx(a.lx), dz = gz - a.lz, d = Math.hypot(dx, dz) || 1; if (d < 1.5) { gx += dx / d * (1.5 - d); gz += dz / d * (1.5 - d); } }
+    const dx = gx - R.x, dz = gz - R.z, d = Math.hypot(dx, dz);
+    if (d > 0.9) R.go = true; else if (d < 0.12) R.go = false;
+    if (R.go) { const s = Math.min(d, Math.min(2.6, 0.7 + d * 1.2) * dt); R.x += dx / d * s; R.z += dz / d * s; }
+    R.f.root.position.set(R.x, 0, R.z);
+    R.f.setBase(R.go ? 'Jog_Fwd_Loop' : 'Idle_Loop', R.go ? 0.7 : 1, 0.3);
+    R.f.face(R.go && d > 0.5 ? Math.atan2(dx, dz) : Math.atan2(mx - R.x, mz - R.z));
   }
 
   introCam(dt) {
