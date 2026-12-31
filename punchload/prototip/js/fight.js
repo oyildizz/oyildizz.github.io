@@ -22,9 +22,9 @@ export async function warmUp(model, opts, others) {
   await r.build();
   const f = warmed = await makeFighter(model, opts);
   faceOff = faceOff || new FaceOff();
-  for (const [scene, camera] of [[r.scene, r.camera], [faceOff.scene, faceOff.camera], ...others]) {
+  for (const [scene, camera, look] of [[r.scene, r.camera, r.look], [faceOff.scene, faceOff.camera], ...others]) {
     camera.position.set(0, 1.4, -5); camera.lookAt(0, 1.2, 0);
-    scene.add(f.root); drawHidden(scene, camera); f.root.removeFromParent();
+    scene.add(f.root); drawHidden(scene, camera, look); f.root.removeFromParent();
     await breath();
   }
   facePicture(f);
@@ -96,6 +96,7 @@ export class Fight {
       await this.spawnRival();
     }
     r.setScreens(I.prologue ? T('game.prologue.sign') : T('league.' + I.league), I.type === 'crowd' ? T('brief.rule.crowd.title').replace('Kural: ', '') : I.rivalName);
+    r.setCity((I.league || I.city || 0) % 5, I.prologue ? T('game.prologue.sign') : T('league.' + I.league));
     let foes = this.rival ? [this.rival.f] : [];
     if (I.type === 'crowd') {
       const c = crowdLooks(I.city || 0);
@@ -185,7 +186,7 @@ export class Fight {
         if (this.t < FACE_TIME) return;
         faceOff.leave(); this.face = false;
         this.player.f.face(0, true); if (this.rival) this.rival.f.face(Math.PI, true);
-        view.scene = this.r.scene; view.camera = this.r.camera; this.r.ground();
+        view.scene = this.r.scene; view.camera = this.r.camera; view.look = this.r.look; this.r.ground();
         this.ui.onRing(); sfx.swing();
         this.t = 1.5; // the ring introduction only keeps its last second
       }
@@ -229,8 +230,33 @@ export class Fight {
       a.f.root.position.set(wx(a.lx), 0, a.lz);
       a.f.update(dt);
     }
-    this.refStep(dt);
+    this.refStep(dt); this.stage(dt);
     if (this.crew) for (const c of this.crew) c.update(dt);
+  }
+
+  // What the ring needs to know about the fight: where feet press the canvas, where to put the shadow and the focus.
+  stage(dt) {
+    const r = this.r, feet = this.feet || (this.feet = Array.from({ length: 10 }, () => new THREE.Vector3())); let n = 0;
+    const near = (a) => dist2(a.lx, a.lz, this.player.lx, this.player.lz);
+    const all = [this.player.f, ...this.enemies.slice().sort((a, b) => near(a) - near(b)).map((e) => e.f), ...(this.ref ? [this.ref.f] : [])];
+    for (const f of all) for (const s of ['L', 'R']) { const b = f.bones['DEF-foot' + s]; if (b && n < 10) { const p = feet[n++].setFromMatrixPosition(b.matrixWorld), u = b.userData; if (p.y > 0.17) u.up = true; else if (u.up && p.y < 0.14) { u.up = false; r.bits.dust(p.x, p.z, f === this.player.f && this.player.dashT > 0 ? 5 : 2); } } }
+    r.canvas.press(feet, n);
+    for (const a of [this.player, ...this.enemies]) { const m = a.f.motion; if (!m.fall) a.down = false; else if (!a.down) { const p = this.hipAt || (this.hipAt = new THREE.Vector3()); p.setFromMatrixPosition(a.f.bones['DEF-hips'].matrixWorld); if (p.y < 0.36) { a.down = true; r.bits.dust(p.x, p.z, 16); this.shake = Math.max(this.shake || 0, 0.22); } } }
+    r.bits.update(dt, this.landed || (this.landed = (x, z, size) => r.canvas.drip(x, z, size)));
+    // A streak behind each of the nearest gloves that is on its way.
+    for (let i = 0; i < r.streaks.length; i++) {
+      const f = all[i], m = f && f.motion, a = m && m.aim, S = r.streaks[i]; if (!f || f === (this.ref && this.ref.f)) { S.mesh.visible = false; continue; }
+      const limb = a ? a.limb : S.limb || 'R', b = f.bones[limb === 'K' ? 'DEF-footR' : 'DEF-hand' + limb], fresh = !!a && (a !== S.last || S.limb !== limb); if (a) S.limb = limb; S.last = a;
+      const p = this.gloveAt || (this.gloveAt = new THREE.Vector3()); p.setFromMatrixPosition(b.matrixWorld); S.update(p.x, p.y, p.z, dt, !!a && a.t < a.at + 0.1, fresh);
+    }
+    // Skin gets wetter as the fight goes on.
+    const wet = Math.min(1, (this.clock || 0) / 60); for (const f of all) { if (!f.wetMats) { f.wetMats = []; const q = f.person; if (q && q.mat) f.wetMats.push([q.mat, 0.7]); else f.root.traverse((o) => { if (o.material && o.material.userData && o.material.userData.u) f.wetMats.push([o.material, 0.52]); }); } for (const m of f.wetMats) m[0].roughness = m[1] - 0.17 * wet; }
+    if (this.focus) r.follow(this.focus.x, this.focus.z);
+    const L = r.look, d = r.camera.position.distanceTo(this.camLook), k = 1 - Math.exp(-4 * dt);
+    L.near += (d + 3 - L.near) * k; L.far += (d + 13 - L.far) * k;
+    const P = this.player, low = this.state === 'fight' ? clamp(1 - P.hp / P.max / 0.3, 0, 1) * (0.55 + 0.45 * Math.sin(this.t * 5)) : 0;
+    this.sting = Math.max(0, (this.sting || 0) - dt * 3.2); L.hurt += (Math.max(low * 0.6, this.sting) - L.hurt) * Math.min(1, dt * 14);
+    r.canvas.u.wet.value = Math.min(1, (this.clock || 0) / 70);
   }
 
   // The referee keeps to the far side of the two fighters, a little to the side, and walks along as they move.
@@ -430,16 +456,9 @@ export class Fight {
     return d.normalize();
   }
   // Sweat flying off the point of contact, the way the punch went.
-  sweat(e, dir, n) {
-    const at = new THREE.Vector3(); e.f.bones['DEF-head'].getWorldPosition(at); at.y += 0.05;
-    this.fx = this.fx || []; this.drop = this.drop || new THREE.SphereGeometry(0.014, 5, 4);
-    for (let i = 0; i < n; i++) {
-      const o = new THREE.Mesh(this.drop.clone(), new THREE.MeshBasicMaterial({ color: 0xdfe9ff, transparent: true, opacity: 0.85, depthWrite: false }));
-      o.position.copy(at); o.scale.setScalar(rand(0.5, 1.3));
-      const v = new THREE.Vector3(dir.x * rand(1, 3.4) + rand(-1, 1), rand(0.4, 2.4), dir.z * rand(1, 3.4) + rand(-1, 1));
-      this.r.scene.add(o); let last = 0; const life = rand(0.3, 0.5);
-      this.fx.push({ o, t: 0, life, upd: (m, k) => { const h = (k - last) * life; last = k; v.y -= 9 * h; m.position.addScaledVector(v, h); m.material.opacity = 0.85 * (1 - k * k); } });
-    }
+  sweat(e, dir, n, heavy) {
+    const at = this.hitAt || (this.hitAt = new THREE.Vector3()); e.f.bones['DEF-head'].getWorldPosition(at); at.y += 0.05;
+    this.r.bits.sweat(at, dir, n); this.r.bits.flash(at.addScaledVector(dir, -0.12), heavy);
   }
 
   faceDir(a, dx, dz) { a.yawL = Math.atan2(dx, dz); a.f.face(Math.atan2(wx(dx), dz)); }
@@ -583,7 +602,7 @@ export class Fight {
     const heavy = src === 'kick' || idx === 3, kind = src === 'kick' ? 'body' : src === 'shot' ? 'straight' : TUNE.punch[idx].kind;
     const dir = this.blow(this.player, e, kind, (src === 'shot' ? 0.35 : [0.8, 1, 1.15, 1.35][idx] || 1) * (e.guard ? 0.35 : 1) / (e.f.tall > 1.03 ? 1.15 : 1), idx);
     // The picture stops for a blink while the glove is in: the blow gets its weight.
-    if (src !== 'shot' && !e.guard) { slowMo(0.03, heavy ? 0.1 : idx === 2 ? 0.075 : 0.045); if (src !== 'kick') this.sweat(e, dir, heavy ? 12 : 5); }
+    if (src !== 'shot' && !e.guard) { slowMo(0.03, heavy ? 0.1 : idx === 2 ? 0.075 : 0.045); if (src !== 'kick') this.sweat(e, dir, heavy ? 26 : 12, heavy); }
     e.lastBlow = { dir, power: heavy ? 1.35 : idx === 2 ? 1.1 : src === 'shot' ? 0.7 : 0.85, up: idx === 3 && src === 'punch' ? 1 : 0.15 };
     this.excite = Math.min(1, this.excite + 0.06);
     if (e.hp <= 0) { this.knockout(e, src); return; }
@@ -780,7 +799,7 @@ export class Fight {
     P.hp -= dmg;
     this.ui.float(P, '-' + dmg, 'taken'); this.ui.hurt(dmg, e);
     sfx.hurt();
-    this.shake = 0.32;
+    this.shake = 0.32; this.sting = 1;
     P.combo = 0;
     P.contact = null; P.busy = 0.22;
     P.f.release(0.08); P.f.flash = P.f.flashMax = 0.3; P.f.flashRed = true; P.step = null;
