@@ -1,11 +1,12 @@
 // Punchload web prototype: screens, save and flow. All visible text comes from strings.json.
 import {
   T, loadStrings, levelInfo, rivalHealth, LEAGUE_COUNT, LEVELS_PER_LEAGUE, MODELS, LOOK_COLORS, GLOVES, WEAPONS, SKILLS, STORE,
-  TUNE, PASS_TIERS, PASS_POINTS_PER_TIER, passReward, passLook, outfitColors, seasonSet, isCosmetic, OUTFIT_TIERS, SEASON_MAIN, HIT_TINTS, ALBUM_KEYS, MOODS, MOOD_GOLD, MOOD_GEMS, SURPRISE_GEMS, GYM_STATS, DAILY, CARDS, crowdLooks, rivalLook, playerLook, OUTFITS, PLAYER_BUILDS, START_KIT, rivalType,
+  TUNE, PASS_TIERS, PASS_POINTS_PER_TIER, passReward, passLook, outfitColors, seasonSet, isCosmetic, FINISHER_TIER, OUTFIT_TIERS, SEASON_MAIN, HIT_TINTS, ALBUM_KEYS, MOODS, MOOD_GOLD, MOOD_GEMS, SURPRISE_GEMS, GYM_STATS, DAILY, CARDS, crowdLooks, rivalLook, playerLook, OUTFITS, PLAYER_BUILDS, START_KIT, rivalType,
   GEAR_MAX_LEVEL, gearGrow, PIGGY, WEEKLY, today, dayNo, month, seasonNo, seasonDaysLeft,
 } from './data.js';
 import { THREE, startLoop, facePicture, loadCore, manager, Showcase, PEOPLE, ORIGINALS, KIT_COLORS, view, renderer, preloadBody, loadRingAssets, loadStand } from './engine.js';
-import { Fight, warmUp } from './fight.js';
+import { Fight, warmUp, previewFinisher } from './fight.js';
+import { FINISHERS, finisherOf, tintsOf, MASTERY } from './finishers.js';
 import { sfx, unlockAudio, setSound, setMusic, playMusic, fetchSounds, soundState } from './sfx.js';
 import * as story from './story.js';
 import { isTurned, turn, pointer } from './stage.js';
@@ -65,13 +66,13 @@ function fresh() {
     glove: 'boxing', weapon: 'pistol', skill: 'rage', gearLv: {},
     daily: { day: today(), prog: { clear: 0, punch_ko: 0, gym: 0 }, claimed: {} },
     pass: { season: seasonNo(), month: month(), points: 0, owned: false, claimed: {} }, passGlove: false,
-    set: { owned: [], worn: { outfit: -1, season: 0, hit: -1, move: -1, entrance: -1 }, loopDay: '' },
+    set: { owned: [], worn: { outfit: -1, season: 0, hit: -1, move: -1, entrance: -1 }, loopDay: '' }, finisher: null, finKo: {}, finTint: {},
     album: {}, cardLv: {}, freshCards: {}, albumPaid: {}, nameStyle: -1, settings: { sound: true, stick: 'left', vibration: true },
     history: [], met: {}, wins: 0, punchKo: 0, gunKo: 0, streak: 0, bestStreak: 0, fastestKo: 0, bestCombo: 0, adPass: false, owned: {}, piggy: 0, weekly: { from: '', last: '' },
   };
 }
-// How a piece of a season set is written down: kind, number and, for an outfit, whose colours belong to a season, that season.
-function piece(kind, n, season) { return kind + ':' + n + (kind === 'outfit' ? ':' + season : ''); }
+// How a piece of a season set is written down: kind, number (a finisher's id) and, for outfits and finishers, the season it was won in.
+function piece(kind, n, season) { return kind + ':' + n + (kind === 'outfit' || kind === 'finisher' ? ':' + season : ''); }
 // Card polish: copies and gold give a card its next frame (silver, gold, legend). Looks only, never strength.
 const ALBUM_TIER = (i) => (i % 10 === 9 ? 'gold' : i % 10 >= 7 ? 'rare' : 'common');
 const CARD_STEPS = { common: [2, 4, 8], rare: [2, 3, 5], gold: [1, 2, 3] };
@@ -91,10 +92,13 @@ function upgrade(s, old) {
   }
   s.level = s.maxLevel; // playing an old level again used to move the next fight back
   // The pass runs by the calendar month; what was earned before that belongs to the running one. Set pieces carry their season.
-  if (!s.pass.month) { s.pass.month = month(); s.pass.season = seasonNo(); }
+  // Whoever played before the first season's January is already in it and keeps the points.
+  if (!s.pass.month || s.pass.month < month() && seasonNo(s.pass.month) === seasonNo()) { s.pass.month = month(); s.pass.season = seasonNo(); }
   if (s.set.owned.some((o) => typeof o === 'number')) s.set.owned = s.set.owned.map((o) => (typeof o === 'number' ? piece('outfit', o, s.pass.season) : o));
   if (s.set.worn.outfit >= 0 && !s.set.worn.season) s.set.worn.season = s.pass.season;
   for (const k of ['hit', 'move', 'entrance']) if (s.set.worn[k] >= 0 && !s.set.owned.includes(piece(k, s.set.worn[k]))) s.set.owned.push(piece(k, s.set.worn[k]));
+  // Tier 25 used to be a gold chest: whoever took it already may take the finisher too.
+  if (s.pass.claimed['paid' + FINISHER_TIER]) { const r = passReward(FINISHER_TIER, 'paid', s.pass.season, s.set.owned); if (r.finisher && !s.set.owned.includes(piece('finisher', r.finisher, s.pass.season))) delete s.pass.claimed['paid' + FINISHER_TIER]; }
   if (s.maxLevel === 60 && s.stars[60]) { s.maxLevel = 61; if (s.level === 60) s.level = 61; } // the road used to end at 60
   return s;
 }
@@ -115,18 +119,19 @@ function tickDaily() {
 // reached but never taken are added first; the lobby then says what came (save.seasonNews).
 function tickSeason() {
   if (save.pass.month === month()) return;
-  const keys = passClaims(), old = save.pass.season, news = { season: old, n: keys.length, gold: 0, gems: 0, energy: 0, cards: 0, looks: 0 };
+  const keys = passClaims(), old = save.pass.season, sure = passCards(), news = { season: old, n: keys.length, gold: 0, gems: 0, energy: 0, cards: 0, looks: 0 };
   for (const key of keys) {
-    const r = passReward(+key.slice(4), key.slice(0, 4), old);
+    const r = rewardAt(+key.slice(4), key.slice(0, 4), old);
     for (const k of ['gold', 'gems', 'energy']) { save[k] += r[k] || 0; news[k] += r[k] || 0; }
-    if (r.chest) news.cards += drawCards(CHEST_CARDS[r.chest]).length;
+    if (r.chest) news.cards += chestCards(key, r, sure).length;
     if (isCosmetic(r)) { ownPiece(r, old); news.looks++; }
   }
   save.pass = { season: seasonNo(), month: month(), points: 0, owned: false, claimed: {} }; save.set.loopDay = '';
   if (news.n) save.seasonNews = news;
   persist();
 }
-const COSMETICS = ['outfit', 'hit', 'move', 'entrance'];
+const COSMETICS = ['outfit', 'hit', 'move', 'entrance', 'finisher'];
+const rewardAt = (t, lane, season = save.pass.season) => passReward(t, lane, season, save.set.owned);
 // Puts a set piece into the wardrobe; returns its kind and number.
 function ownPiece(r, season) {
   const kind = COSMETICS.find((k) => r[k] != null), id = piece(kind, r[kind], season);
@@ -151,16 +156,42 @@ function give(g) {
   if (g.fullEnergy) save.energy = Math.max(save.energy, save.energyMax);
   if (g.adPass) save.adPass = true;
   if (g.glove) save.passGlove = true;
-  if (isCosmetic(g)) { const kind = ownPiece(g, save.pass.season); save.set.worn[kind] = g[kind]; if (kind === 'outfit') save.set.worn.season = save.pass.season; }
+  if (g.finisher) { ownPiece(g, save.pass.season); save.finisher = g.finisher; } else if (isCosmetic(g)) { const kind = ownPiece(g, save.pass.season); save.set.worn[kind] = g[kind]; if (kind === 'outfit') save.set.worn.season = save.pass.season; }
   persist();
 }
 // Album cards out of a chest (as many as in the game: bronze 1, silver 2, gold 3), from the leagues reached so far.
 const CHEST_CARDS = { bronze: 1, silver: 2, gold: 3 };
 const CARD_COLOR = { common: '#C9CBD6', rare: '#8FC7E8', gold: '#E8B04B' };
+const openCards = () => Math.min(4, Math.floor((save.maxLevel - 1) / 10) + 1) * 10;
 function drawCards(n) {
-  const open = Math.min(4, Math.floor((save.maxLevel - 1) / 10) + 1) * 10;
+  const open = openCards();
   return Array.from({ length: n }, () => addCard(Math.floor(Math.random() * open)));
 }
+// Whatever is paid for holds no luck: the next `n` cards the album needs, the missing ones first, then copies for the
+// cards that stand lowest. The same album always gives the same cards, so they can be named before anything is paid.
+// `taken`: cards already promised by chests in front of this one, by number; it is filled on.
+function nextCards(n, taken = {}) {
+  const open = openCards(), list = [];
+  const rank = (i) => { const k = ALBUM_KEYS[i], have = (save.album[k] || 0) + (taken[i] || 0); return [have ? 1 : 0, have - 1 < CARD_NEED(i) ? 0 : 1, save.cardLv[k] || 0, have, i]; };
+  while (list.length < n) {
+    let best = 0, top = null;
+    for (let i = 0; i < open; i++) { const r = rank(i), d = top ? r.findIndex((v, j) => v !== top[j]) : 0; if (!top || d >= 0 && r[d] < top[d]) { top = r; best = i; } }
+    taken[best] = (taken[best] || 0) + 1; list.push(best);
+  }
+  return list;
+}
+// The cards in the paid lane's chests, by tier. They follow the album until the pass is bought; from then on they are
+// written down, so everybody gets exactly the cards they saw.
+function passCards() {
+  const P = save.pass; if (P.owned && P.cards) return P.cards;
+  const out = {}, taken = {};
+  for (let t = 1; t <= PASS_TIERS; t++) { const r = rewardAt(t, 'paid'); if (r.chest && !P.claimed['paid' + t]) out[t] = nextCards(CHEST_CARDS[r.chest], taken); }
+  if (P.owned) { P.cards = out; persist(); }
+  return out;
+}
+// Opens one chest of the pass: luck in the free lane, the promised cards in the paid one.
+const chestCards = (key, r, sure) => (key.startsWith('paid') && sure[+key.slice(4)] ? sure[+key.slice(4)].map(addCard) : drawCards(CHEST_CARDS[r.chest]));
+const cardName = (i) => T('album.card.' + ALBUM_KEYS[i] + '.name');
 // One card into the album. A copy fills the card's next frame; one it has no use for pays gold.
 function addCard(i) {
   const key = ALBUM_KEYS[i], had = save.album[key] || 0, gold = had && had - 1 >= CARD_NEED(i) ? CARD_GOLD[ALBUM_TIER(i)] : 0;
@@ -186,10 +217,11 @@ function setGoal(t) {
 }
 const polishReady = () => ALBUM_KEYS.filter((k, i) => { const p = polish(i); return p.ready && save.gold >= p.cost; }).length + [0, 1, 2, 3].filter((t) => setGoal(t)?.ready).length;
 // Shows one chest opening for rewards that are already given. chests: the kinds opened together (the best one is drawn),
-// g: { gold, gems, energy }, looks: pass looks won in the same tap, pack: a store pack shown in a gold chest instead.
-function chestShow(chests, g, looks, done, pack = null, withCards = true) {
+// g: { gold, gems, energy }, looks: pass looks won in the same tap, pack: a store pack shown in a gold chest instead,
+// cards: what addCard returned for the cards inside; left out, the chests draw theirs.
+function chestShow(chests, g, looks, done, pack = null, cards = null) {
   const kind = ['gold', 'silver', 'bronze'].find((k) => chests.includes(k)) || 'gold';
-  const cards = withCards ? drawCards(chests.reduce((n, k) => n + CHEST_CARDS[k], 0)) : []; persist();
+  cards = cards || drawCards(chests.reduce((n, k) => n + CHEST_CARDS[k], 0)); persist();
   const pic = (n) => `<img src="./img/pass/${n}.png" alt="">`, items = [];
   if (g.gold) items.push({ art: pic('coins'), name: '+' + fmt(g.gold), amount: g.gold, note: T('result.reward.gold'), color: '#E8B04B' });
   if (g.gems) items.push({ art: pic('gems'), name: '+' + fmt(g.gems), amount: g.gems, note: T('result.reward.gems'), color: '#8FC7E8' });
@@ -377,6 +409,7 @@ function endFight() {
   if (fight) { fight.dispose(); fight = null; sfx.crowdOff(); }
 }
 function go(name, params = {}) {
+  if (watching) watching();
   if (name !== 'fight') endFight();
   if (['lobby', 'fight', 'result', 'boot', 'prologue'].includes(name)) trail = [];
   else if (!PASSING.includes(name)) { const at = trail.findIndex((t) => t.name === name); if (at >= 0) trail.length = at; trail.push({ name, params }); }
@@ -891,6 +924,8 @@ screens.fight = async ({ level, prologue, gunTaken }) => {
   const mine = window.__fight = fight; hud.attach(fight);
   no3d(); hud.waiting(fight.info);
   await new Promise((res) => { requestAnimationFrame(() => setTimeout(res, 30)); setTimeout(res, 200); }); // the picture is drawn before the heavy work starts
+  await ringFree; // a finisher being shown leaves the ring first
+  if (mine.gone) return;
   try { await fight.start(); } catch (e) {
     console.error(e);
     if (mine.gone) return;
@@ -1251,6 +1286,7 @@ function winLevel(level, r) {
   const boss = L.type === 'champion' && first; // the champion's gems and card are won once
   const gems = (boss ? 25 : L.type === 'mini_boss' ? 8 : first ? 3 : 0) + (first ? MOOD_GEMS[L.mood] : 0) + (night === 'gem' ? SURPRISE_GEMS : 0);
   const xp = 30 + L.stage * 4 + L.league * 15;
+  const dye = countFinisher(r.finisher);
   save.gold += gold; save.gems += gems; addXp(xp); addPass(PASS_WIN);
   save.wins++;
   let card = null, cards = 0, cardNote = '';
@@ -1263,7 +1299,7 @@ function winLevel(level, r) {
   save.level = save.maxLevel; // an old level played again does not move the next fight
   logFight(L, true, r.wave);
   task('clear'); persist();
-  go('result', { level, r, gold, gems, xp, card, cards, cardNote, first, night, recs, passFrom });
+  go('result', { level, r, gold, gems, xp, card, cards, cardNote, first, night, recs, passFrom, dye });
 }
 function loseLevel(level, r) {
   const L = r.info;
@@ -1277,7 +1313,7 @@ function loseLevel(level, r) {
 }
 
 // The end of a won fight in three beats: the winner and one word, then the stars, then what it paid. A tap goes on.
-screens.result = async ({ level, r, gold, gems, xp, card, cards = 1, cardNote = '', first, night, recs = [], passFrom = 0 }) => {
+screens.result = async ({ level, r, gold, gems, xp, card, cards = 1, cardNote = '', first, night, recs = [], passFrom = 0, dye = null }) => {
   backdrop('lobby');
   const L = r.info, gone = () => current !== 'result' || !box.isConnected;
   const passTo = save.pass.points, T0 = Math.floor(passFrom / PASS_POINTS_PER_TIER), T1 = Math.floor(passTo / PASS_POINTS_PER_TIER), part = (p) => (p >= PASS_TIERS * PASS_POINTS_PER_TIER ? 100 : p % PASS_POINTS_PER_TIER);
@@ -1288,7 +1324,7 @@ screens.result = async ({ level, r, gold, gems, xp, card, cards = 1, cardNote = 
       <div class="rs-word"><span class="lbl ${night ? 'gold' : 'red'}">${night ? T('level.night.' + night) : T('result.kicker.win', T('league.' + L.league))} \u00b7 ${T('brief.title', level)}</span>
         <div class="h1">${L.type === 'crowd' ? T('result.title.crowd') : T('result.title.knockout')}</div>
         <div class="rs-stars">${[0, 1, 2].map((i) => `<svg viewBox="0 0 24 24" class="${i < r.stars ? 'on' : ''}" style="--i:${i}"><path d="M12 2l3 7 7 .6-5.3 4.7 1.6 7.2L12 17.8 5.7 21.5l1.6-7.2L2 9.6 9 9z"/></svg>`).join('')}</div>
-        ${recs.length ? `<div class="rs-rec"><b>${T('record.new')}</b><span>${recs[0]}</span></div>` : ''}</div>
+        ${recs.length ? `<div class="rs-rec"><b>${T('record.new')}</b><span>${recs[0]}</span></div>` : ''}${dye ? `<div class="rs-rec rs-dye" style="--h:${hex(dye.color)}"><b>${T('fin.new')}</b><span><i></i>${dye.name} \u00b7 ${finisherOf(r.finisher).tr}</span></div>` : ''}</div>
       <div class="rs-panel">
         <div class="rs-stat">${[[T('result.stat.damage'), fmt(r.dmg)], [T('gym.stat.accuracy'), '%' + r.acc], [T('proto.combo'), r.maxCombo + 'x']].map(([k, v]) => `<span>${k} <b>${v}</b></span>`).join('')}</div>
         <div class="rs-row">${reward(pic('coins'), 'var(--reward)', gold, T('result.reward.gold'))}${gems ? reward(pic('gems'), 'var(--gem)', gems, T('result.reward.gems')) : ''}${card ? reward(`<img class="cardpic" src="${cardArt(card)}" alt="">`, '#C9CBD6', cards, T('result.reward.card')) : ''}${reward(ic('star', 'l'), 'var(--text)', xp, T('result.reward.xp'))}</div>
@@ -1327,7 +1363,7 @@ screens.result = async ({ level, r, gold, gems, xp, card, cards = 1, cardNote = 
   show.framing('crowd', 0.5 + (S.sl - S.sr) / 2 / S.W); // room for the raised hands
   if (show.fighter) show.fighter.victory();
   beat = 1; rs.classList.add('b1');
-  timers.push(setTimeout(() => to(2), 1300), setTimeout(() => to(3), recs.length ? 3100 : 2500));
+  timers.push(setTimeout(() => to(2), 1300), setTimeout(() => to(3), recs.length || dye ? 3100 : 2500));
 };
 
 // What helps most right now: gear the player can pay for, otherwise the weakest side in the gym. Each with what it adds.
@@ -1368,8 +1404,8 @@ const packOwned = (it) => (it.id === 'ad_pass' && save.adPass) || (it.id === 'st
 screens.store = ({ tab = 'featured' } = {}) => {
   if (tab !== 'currency') tab = 'featured';
   no3d(); backdrop('plain');
-  const left = weeklyLeft(), piggyOpen = save.piggy >= PIGGY.open;
-  const line = (it) => ({ starter: () => T('store.starter.short'), weekly: () => (left ? T('store.weekly.days_left', left) : T('store.weekly.short', WEEKLY.days, WEEKLY.energy, WEEKLY.gems)), piggy: () => T(piggyOpen ? 'store.piggy.ready' : 'store.piggy.fill', PIGGY.perWin, PIGGY.open), ad_pass: () => T('store.ad_pass.short'), full: () => T('store.full_energy.body', save.energyMax), silver: () => T('chest.silver.body', it.give.gold, CHEST_CARDS.silver, it.give.gems) }[it.id] || (() => (it.id.startsWith('energy') ? T('store.energy.body') : it.bonus ? T('store.gems.bonus', it.bonus) : T('store.gems.base'))))();
+  const left = weeklyLeft(), piggyOpen = save.piggy >= PIGGY.open, sure = nextCards(CHEST_CARDS.silver);
+  const line = (it) => ({ starter: () => T('store.starter.short'), weekly: () => (left ? T('store.weekly.days_left', left) : T('store.weekly.short', WEEKLY.days, WEEKLY.energy, WEEKLY.gems)), piggy: () => T(piggyOpen ? 'store.piggy.ready' : 'store.piggy.fill', PIGGY.perWin, PIGGY.open), ad_pass: () => T('store.ad_pass.short'), full: () => T('store.full_energy.body', save.energyMax), silver: () => T('chest.silver.sure', fmt(it.give.gold), it.give.gems, sure.map(cardName).join(', ')) }[it.id] || (() => (it.id.startsWith('energy') ? T('store.energy.body') : it.bonus ? T('store.gems.bonus', it.bonus) : T('store.gems.base'))))();
   const off = (it) => packOwned(it) || (it.id === 'weekly' && left > 0) || (it.id === 'piggy' && !piggyOpen);
   const price = (it) => (packOwned(it) ? T('store.owned') : it.id === 'weekly' && left ? T('store.active') : it.cost ? `<span class="row gap6">${ic('gem')}${it.cost}</span>` : it.price);
   const buy = (it, big = '') => `<button class="btn ${big || 'sm'} center ${off(it) ? 'dis' : ''} ${it.cost ? 'gemcost' : ''}" data-buy="${it.id}"><span class="num">${price(it)}</span></button>`;
@@ -1383,7 +1419,7 @@ screens.store = ({ tab = 'featured' } = {}) => {
         ${buy(hero, 'big')}</div>
       <div class="st-list">${list.filter((it) => it !== hero).map((it) => `<div class="st-row ${packOwned(it) ? 'got' : ''}"><img src="./img/store/${it.img}.webp" alt=""><div class="grow"><div class="num">${it.title()}</div><div class="small">${line(it)}</div>${it.id === 'piggy' ? `<div class="row gap8 st-pig"><div class="bar grow"><i style="width:${Math.min(100, (save.piggy / PIGGY.max) * 100)}%"></i><b style="left:${(PIGGY.open / PIGGY.max) * 100}%"></b></div><span class="small tab">${save.piggy}/${PIGGY.max}</span></div>` : ''}</div>${buy(it)}</div>`).join('')}</div>`;
   } else {
-    html = `<div class="abs row gap10 scrollx st-shelf">${STORE.filter((s) => s.tab === tab).map((it) => `<div class="shop"><div class="pic"><img src="./img/store/${it.img}.webp" alt=""></div>
+    html = `<div class="abs row gap10 scrollx st-shelf">${STORE.filter((s) => s.tab === tab).map((it) => `<div class="shop"><div class="pic ${it.id === 'silver' ? 'with' : ''}"><img src="./img/store/${it.img}.webp" alt="">${it.id === 'silver' ? `<div class="shopcards">${sure.map(miniCard).join('')}</div>` : ''}</div>
         <div class="col gap6" style="padding:10px 12px;flex:1"><div class="num" style="font-size:21px;white-space:nowrap">${it.title()}</div><div class="small" style="flex:1">${line(it)}</div>${buy(it)}</div></div>`).join('')}</div>`;
   }
   mount(`${header(T('store.title'), wallet())}
@@ -1400,10 +1436,10 @@ screens.store = ({ tab = 'featured' } = {}) => {
       save.gems -= it.cost;
     }
     if (it.id === 'weekly') { save.weekly = { from: today(), last: '' }; claimWeekly(); toast(T('store.weekly.claimed', WEEKLY.energy, WEEKLY.gems)); } else if (it.id === 'piggy') { const n = save.piggy; save.piggy = 0; give({ gems: n }); toast(T('store.toast.gems', n)); } else give(it.give);
-    if (it.id === 'silver') { chestShow(['silver'], it.give, [], again); return; }
+    if (it.id === 'silver') { chestShow(['silver'], it.give, [], again, null, sure.map(addCard)); return; }
     if (it.id === 'starter') {
       save.owned.starter = true; save.owned.machine_gun = true; persist();
-      chestShow([], it.give, [], again, { title: it.title(), items: [{ art: '<img src="./img/gear/MachineGun.png" alt="">', name: T('loadout.weapon.machine_gun.name'), note: T('chest.gun'), color: '#E1252B', rare: true }] }, false);
+      chestShow([], it.give, [], again, { title: it.title(), items: [{ art: '<img src="./img/gear/MachineGun.png" alt="">', name: T('loadout.weapon.machine_gun.name'), note: T('chest.gun'), color: '#E1252B', rare: true }] }, []);
       return;
     }
     if (it.id === 'ad_pass') toast(T('store.grant.ad_pass')); else if (it.id.startsWith('gems')) toast(T('store.toast.gems', fmt(it.give.gems))); else if (it.id.startsWith('energy')) toast(T('store.toast.energy', it.give.energy)); else if (it.id === 'full') toast(T('store.grant.done'));
@@ -1425,11 +1461,12 @@ function rewardName(r) {
   if (r.hit != null) return T('pass.hit.' + r.hit);
   if (r.move != null) return T('pass.move.' + r.move);
   if (r.entrance != null) return T('pass.entrance.' + r.entrance);
+  if (r.finisher) return finisherOf(r.finisher).tr;
   if (r.chest) return T('gear.chest.' + r.chest);
   return '';
 }
 function rewardKind(r) {
-  return r.outfit != null ? T('pass.kind.outfit') : r.hit != null ? T('pass.kind.hit') : r.move != null ? T('pass.kind.move') : r.entrance != null ? T('pass.kind.entrance') : '';
+  return r.finisher ? T('pass.kind.finisher') : r.outfit != null ? T('pass.kind.outfit') : r.hit != null ? T('pass.kind.hit') : r.move != null ? T('pass.kind.move') : r.entrance != null ? T('pass.kind.entrance') : '';
 }
 // The season gloves are one neutral render in three layers (leather, trim, highlights), painted here in any outfit colour.
 const GLOVE_LAYERS = ['leather', 'trim', 'shine'];
@@ -1465,6 +1502,7 @@ async function loadGloveArt(season) {
   gloveArt.season = season;
 }
 function rewardArt(r) {
+  if (r.finisher) return `<img class="finpic" src="${finPic(r.finisher)}" alt="">`;
   if (r.outfit != null) return `<img src="${gloveArt[r.outfit]}" alt="">`;
   if (r.hit != null) return `<b class="hitglow" style="--h:${HIT_TINTS[r.hit]}"></b><img class="hitglove" src="${gloveArt[0]}" alt="">`;
   const n = r.move != null ? 'move-' + r.move : r.entrance != null ? 'entrance-' + r.entrance : r.chest ? 'chest-' + r.chest : r.energy ? 'energy' : r.gems ? 'gems' : 'coins';
@@ -1472,6 +1510,7 @@ function rewardArt(r) {
 }
 const rewardAmount = (r) => r.energy ? T('pass.amount.energy', r.energy) : r.gems && !r.chest ? T('pass.amount.gems', r.gems) : r.gold && !r.chest ? fmt(r.gold) : '';
 function passGotText(r) {
+  if (r.finisher) return T('pass.got.finisher', rewardName(r));
   if (r.outfit != null) return T('pass.got.outfit', rewardName(r));
   if (r.hit != null) return T('pass.got.hit', rewardName(r));
   if (r.move != null) return T('pass.got.move', rewardName(r));
@@ -1479,18 +1518,86 @@ function passGotText(r) {
   if (r.chest) return T('pass.got.chest', rewardName(r), r.gold, r.gems);
   return '';
 }
-// Everything won in every season, to put on or take off again.
-function wardrobe() {
-  const W = save.set.worn, has = (kind, n, season) => W[kind] === n && (kind !== 'outfit' || W.season === season);
-  const list = save.set.owned.map((id) => { const [kind, n, season] = id.split(':'); return { id, kind, n: +n, season: +season }; });
-  const row = (kind) => { const mine = list.filter((x) => x.kind === kind); return mine.length ? `<div class="wd-row"><span class="lbl muted">${T('pass.kind.' + kind)}</span><div class="wd-items">${mine.map((x) => { const c = kind === 'outfit' && outfitColors(x.season, x.n);
-    return `<button class="wd ${has(kind, x.n, x.season) ? 'on' : ''}" data-wd="${x.id}">${c ? `<i style="--c:${hex(c.main)};--t:${hex(c.trim)}"></i>` : ''}<span class="small">${c ? T('pass.outfit.' + x.n, T('pass.glove.' + seasonSet(x.season).look)) : T('pass.' + kind + '.' + x.n)}</span></button>`; }).join('')}</div></div>` : ''; };
-  modal(`<div class="row"><div class="h2">${T('pass.wardrobe.title')}</div><button class="iconbtn ml-auto" id="x">${ic('close')}</button></div>
-    <div class="col gap10 scroll" style="margin-top:12px;max-height:230px;width:500px">${list.length ? COSMETICS.map(row).join('') : `<div class="body muted">${T('pass.wardrobe.none')}</div>`}</div>`, (m, c) => {
-    on('#x', 'click', () => { c(); go('pass'); }, m);
-    on('[data-wd]', 'click', (e, el) => { const x = list.find((y) => y.id === el.dataset.wd), off = has(x.kind, x.n, x.season); W[x.kind] = off ? -1 : x.n; if (x.kind === 'outfit') W.season = off ? 0 : x.season; passTry = -1; persist(); c(); wardrobe(); }, m);
+// ---------- finishers ----------
+const PLAY = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.500v15l12.500-7.500z"/></svg>';
+const finPic = (id) => `./img/finishers/${id}.webp`;
+// A finisher ended the fight: counts it. Returns the colour this very knockout won, which is put on at once.
+function countFinisher(id) {
+  if (!finisherOf(id)) return null;
+  const n = save.finKo[id] = (save.finKo[id] || 0) + 1, i = MASTERY.indexOf(n); if (i < 0) return null;
+  save.finTint[id] = i + 1; return tintsOf(id)[i];
+}
+// The full-screen look at one finisher, over whatever screen is open; closing it brings that screen back untouched.
+let watching = null, ringFree = Promise.resolve();
+function watchFinisher(id) {
+  if (watching) return;
+  const f = finisherOf(id), el = document.createElement('div'); el.className = 'watch wait';
+  el.innerHTML = `<div class="wt-fx"></div><div class="wt-load"><img src="${finPic(id)}" alt=""><div class="vs-wait"><i></i></div></div>
+    <div class="wt-top"><span class="lbl">${T('pass.kind.finisher')}</span><span class="h2">${f.tr}</span></div><button class="iconbtn wt-x" aria-label="${T('fin.close')}">${ic('close')}</button>
+    <div class="wt-end"><button class="btn ghost center" data-w="again"><span class="num">${T('fin.again')}</span></button><button class="btn center" data-w="close"><span class="num">${T('fin.close')}</span></button></div>`;
+  ui.appendChild(el); ui.classList.add('watching'); bg.style.visibility = 'hidden';
+  let shown = null, gone = false;
+  const leave = () => { if (shown) { shown.dispose(); shown = null; no3d(); } };
+  const close = watching = () => { if (gone) return; gone = true; watching = null; leave(); sfx.crowdOff(); el.remove(); ui.classList.remove('watching'); bg.style.visibility = ''; };
+  // One show at a time owns the ring: a new one waits until the last has left it.
+  const run = () => {
+    leave(); el.className = 'watch wait';
+    ringFree = ringFree.then(async () => {
+      if (gone) return;
+      const F = await previewFinisher(id, save, { layer: el.querySelector('.wt-fx'), onEnd: () => { if (!gone) el.classList.add('over'); } });
+      shown = F; if (gone) { leave(); return; } el.classList.remove('wait');
+    }).catch((e) => { console.error(e); if (!gone) { close(); toast(T('boot.error.no_connection.title')); } });
+  };
+  on('.wt-x,[data-w=close]', 'click', close, el); on('[data-w=again]', 'click', run, el);
+  run();
+}
+// What a finisher is, with the button that shows it. `take`: hands it over when it is ready.
+function finisherCard(id, state, take) {
+  const f = finisherOf(id);
+  modal(`<div class="fincard"><button class="fincard-pic pressable" id="see"><img src="${finPic(id)}" alt=""><span class="pplay">${PLAY}</span></button>
+    <div class="col"><div class="row"><span class="lbl red">${T('pass.kind.finisher')}</span><button class="iconbtn ml-auto" id="x">${ic('close')}</button></div>
+      <div class="h2">${f.tr}</div><div class="body">${f.desc}</div>${state ? `<div class="small gold">${state}</div>` : ''}
+      <div class="row gap8 fincard-do"><button class="btn center ${take ? 'ghost' : ''} grow" id="see2"><span class="fin-play">${PLAY}</span><span class="num">${T('fin.watch')}</span></button>${take ? `<button class="btn center goldbtn grow" id="take"><span class="num">${T('pass.cell.claim')}</span></button>` : ''}</div></div></div>`, (m, c) => {
+    m.classList.add('wide'); on('#x', 'click', c, m); on('#see,#see2', 'click', () => watchFinisher(id), m); on('#take', 'click', () => { c(); take(); }, m);
   });
 }
+// The whole content of a chest that money or gems buy, card by card, before anything is paid.
+const miniCard = (i) => `<span class="minicard" style="--c:${CARD_COLOR[ALBUM_TIER(i)]}"><img src="${cardArt(ALBUM_KEYS[i])}" alt=""></span>`;
+function chestInside(r, cards, state) {
+  const pic = (n) => `<img src="./img/pass/${n}.png" alt="">`;
+  modal(`<div class="row gap14 ch-in"><img class="ch-pic" src="./img/pass/chest-${r.chest}.png" alt=""><div class="grow"><div class="lbl gold">${T('chest.sure')}</div><div class="h2">${rewardName(r)}</div><div class="small">${state}</div></div><button class="iconbtn" id="x">${ic('close')}</button></div>
+    <div class="ch-list"><div><span class="ch-art">${pic('coins')}</span><span class="num gold">${fmt(r.gold)}</span><span class="small">${T('result.reward.gold')}</span></div><div><span class="ch-art">${pic('gems')}</span><span class="num" style="color:var(--gem)">${r.gems}</span><span class="small">${T('result.reward.gems')}</span></div>
+      ${cards.map((i) => `<div><span class="ch-art">${miniCard(i)}</span><span class="small b6 ch-name">${cardName(i)}</span><span class="small">${T('chest.card.again')}</span></div>`).join('')}</div>`, (m, c) => { m.classList.add('wide'); on('#x', 'click', c, m); });
+}
+// Everything won in every season, to put on or take off again, and the finishers with their colours.
+function wardrobe(at = 0) {
+  const W = save.set.worn, has = (kind, n, season) => W[kind] === n && (kind !== 'outfit' || W.season === season);
+  const list = save.set.owned.filter((id) => !id.startsWith('finisher')).map((id) => { const [kind, n, season] = id.split(':'); return { id, kind, n: +n, season: +season }; });
+  const row = (kind) => { const mine = list.filter((x) => x.kind === kind); return mine.length ? `<div class="wd-row"><span class="lbl muted">${T('pass.kind.' + kind)}</span><div class="wd-items">${mine.map((x) => { const c = kind === 'outfit' && outfitColors(x.season, x.n);
+    return `<button class="wd ${has(kind, x.n, x.season) ? 'on' : ''}" data-wd="${x.id}">${c ? `<i style="--c:${hex(c.main)};--t:${hex(c.trim)}"></i>` : ''}<span class="small">${c ? T('pass.outfit.' + x.n, T('pass.glove.' + seasonSet(x.season).look)) : T('pass.' + kind + '.' + x.n)}</span></button>`; }).join('')}</div></div>` : ''; };
+  const fins = FINISHERS.filter((f) => save.set.owned.some((o) => o.startsWith(`finisher:${f.id}:`))).concat(FINISHERS.filter((f) => f.free));
+  const see = (id) => `<button class="fin-see" data-see="${id}"><span class="fin-play">${PLAY}</span><span class="num">${T('fin.watch')}</span></button>`;
+  const auto = FINISHERS.filter((f) => f.free);
+  const finRow = (f) => {
+    const n = save.finKo[f.id] || 0, tints = tintsOf(f.id), next = tints.find((t) => n < t.at), worn = save.finTint[f.id] || 0;
+    return `<div class="fin-item ${save.finisher === f.id ? 'on' : ''}" data-fin="${f.id}"><img src="${finPic(f.id)}" alt=""><div class="fin-mid"><div class="row gap8"><span class="num">${f.tr}</span>${see(f.id)}</div>
+      <div class="fin-tints">${[{ at: 0 }, ...tints].map((t, i) => `<button class="${worn === i ? 'on' : ''} ${n < t.at ? 'shut' : ''}" data-tint="${f.id}:${i}" aria-label="${t.name || T('fin.plain')}"><i style="${t.color ? `--h:${hex(t.color)}` : ''}" class="${t.color ? '' : 'plain'}">${n < t.at ? ic('lock') : ''}</i></button>`).join('')}</div>
+      <div class="bar"><i style="width:${next ? n / next.at * 100 : 100}%"></i></div><span class="small">${next ? T('fin.next', n, next.at, next.name) : T('fin.full', n)}</span></div></div>`;
+  };
+  modal(`<div class="row"><div class="h2">${T('pass.wardrobe.title')}</div><button class="iconbtn ml-auto" id="x">${ic('close')}</button></div>
+    <div class="col gap10 scroll wd-all"><div class="lbl red">${T('pass.kind.finisher')}</div>
+      <div class="fin-grid"><div class="fin-item auto ${finisherOf(save.finisher) ? '' : 'on'}" data-fin=""><span class="fin-three">${auto.map((f) => `<img src="${finPic(f.id)}" alt="">`).join('')}</span><div class="fin-mid"><div class="row gap8"><span class="num">${T('fin.auto')}</span>${see('')}</div><span class="small">${T('fin.auto.note')}</span></div></div>${fins.map(finRow).join('')}</div>
+      ${COSMETICS.map(row).join('')}</div>`, (m, c) => {
+    m.classList.add('wide', 'robe'); const all = m.querySelector('.wd-all'); all.scrollTop = at;
+    const again = () => { persist(); const y = all.scrollTop; c(); wardrobe(y); };
+    on('#x', 'click', () => { c(); go('pass'); }, m);
+    on('[data-wd]', 'click', (e, el) => { const x = list.find((y) => y.id === el.dataset.wd), off = has(x.kind, x.n, x.season); W[x.kind] = off ? -1 : x.n; if (x.kind === 'outfit') W.season = off ? 0 : x.season; passTry = -1; again(); }, m);
+    on('[data-see]', 'click', (e, el) => { e.stopPropagation(); watchFinisher(el.dataset.see || auto[autoTurn++ % auto.length].id); }, m);
+    on('[data-tint]', 'click', (e, el) => { e.stopPropagation(); const [id, i] = el.dataset.tint.split(':'), need = +i ? MASTERY[i - 1] : 0; if ((save.finKo[id] || 0) < need) { toast(T('fin.shut', need, tintsOf(id)[i - 1].name)); return; } save.finTint[id] = +i; again(); }, m);
+    on('[data-fin]', 'click', (e, el) => { save.finisher = el.dataset.fin || null; again(); }, m);
+  });
+}
+let autoTurn = 0; // the automatic one shows its three finishers in turn
 const PASS_GAP = 6;
 const passBig = (t) => t % 10 === 0;
 const passCardWidth = (t) => (passBig(t) ? 132 : t % 5 === 0 ? 92 : 78);
@@ -1499,8 +1606,8 @@ screens.pass = async () => {
   const tier = passTier(), season = save.pass.season, owned = save.pass.owned, full = tier >= PASS_TIERS;
   await loadGloveArt(season);
   if (current !== 'pass') return;
-  const claimable = passClaims();
-  const day = today(), loopOn = owned && full, loopReady = loopOn && save.set.loopDay !== day;
+  const claimable = passClaims(), sure = passCards(), prize = rewardAt(FINISHER_TIER, 'paid', season).finisher;
+  const day = today(), loopOn = owned && full, loopReady = loopOn && save.set.loopDay !== day, loopCards = nextCards(CHEST_CARDS.silver);
 
   // the road: left edge and middle of every tier's column
   const mid = [0]; let x = 0;
@@ -1510,11 +1617,11 @@ screens.pass = async () => {
   const into = (save.pass.points % PASS_POINTS_PER_TIER) / PASS_POINTS_PER_TIER;
   const done = full ? roadWidth : mid[tier] + (mid[tier + 1] - mid[tier]) * into;
   const card = (kind, t) => {
-    const r = passReward(t, kind, season), key = kind + t, paid = kind === 'paid';
+    const r = rewardAt(t, kind, season), key = kind + t, paid = kind === 'paid';
     const got = save.pass.claimed[key], ok = t <= tier && (!paid || owned) && !got;
     const label = got ? T('pass.cell.claimed') : ok ? T('pass.cell.claim') : isCosmetic(r) || r.chest ? rewardName(r) : rewardAmount(r);
-    return `<button class="pcard2 ${paid ? 'paid' : ''} ${passBig(t) ? 'big' : ''} ${ok ? 'ok' : ''} ${got ? 'got' : ''}" data-cl="${key}" style="left:${left[t]}px;width:${passCardWidth(t)}px">
-      <span class="art">${rewardArt(r)}</span>${got ? '<i class="tickmark"></i>' : paid && !owned ? `<span class="plock">${ic('lock')}</span>` : ''}<span class="pname">${label}</span></button>`;
+    return `<button class="pcard2 ${paid ? 'paid' : ''} ${passBig(t) ? 'big' : ''} ${ok ? 'ok' : ''} ${got ? 'got' : ''} ${r.finisher ? 'fin' : ''}" data-cl="${key}" style="left:${left[t]}px;width:${passCardWidth(t)}px">
+      <span class="art">${rewardArt(r)}</span>${got ? '<i class="tickmark"></i>' : paid && !owned ? `<span class="plock">${ic('lock')}</span>` : ''}${r.finisher ? `<span class="pplay">${PLAY}</span>` : paid && r.chest && !got ? '<span class="pinfo">i</span>' : ''}<span class="pname">${label}</span></button>`;
   };
   const lane = (kind) => Array.from({ length: PASS_TIERS }, (_, i) => card(kind, i + 1)).join('');
   const marks = Array.from({ length: PASS_TIERS }, (_, i) => `<span class="pmark ${i + 1 === tier ? 'cur' : i + 1 < tier ? 'done' : ''}" style="left:${mid[i + 1]}px">${i + 1}</span>`).join('');
@@ -1528,11 +1635,12 @@ screens.pass = async () => {
   const actions = [];
   if (!owned) actions.push(`<button class="btn center" id="buy"><span class="num">${T('pass.buy.premium')}</span><span class="num bar2"></span><span class="num">4,99 $</span></button><div class="small">${T('pass.premium.note')}</div>`);
   if (claimable.length) actions.push(`<button class="btn center goldbtn" id="all"><span class="num">${T('pass.claim_all', claimable.length)}</span></button>`);
-  if (loopOn) actions.push(`<button class="btn center ${loopReady ? 'goldbtn' : 'dis'}" id="loop"><span class="num">${loopReady ? T('pass.loop.ready') : T('pass.loop.done')}</span></button>`);
+  if (loopOn) actions.push(`<button class="btn center ${loopReady ? 'goldbtn' : 'dis'}" id="loop"><span class="num">${loopReady ? T('pass.loop.ready') : T('pass.loop.done')}</span></button>${loopReady ? `<div class="small loopsay">${loopCards.map(cardName).join(', ')}</div>` : ''}`);
   if (owned && !actions.length) actions.push(`<div class="lbl gold">${T('pass.buy.owned')}</div>`);
   mount(`<div class="passhero">
       <div class="glow"></div>
       <button class="heroglove" id="glove" data-sw="${(shown + 1) % 3}"><img src="${gloveArt[shown]}" alt=""></button>
+      ${prize ? `<button class="passfin pressable" id="fin"><img src="${finPic(prize)}" alt=""><span class="pplay">${PLAY}</span><span class="pf-say"><span class="lbl">${T('pass.kind.finisher')}</span><span class="num">${finisherOf(prize).tr}</span></span></button>` : ''}
       <div class="passinfo">
         <div class="lbl red">${T('pass.season', season)} \u00b7 ${T('pass.days_left', seasonDaysLeft())}</div>
         <div class="h1">${rewardName({ outfit: shown })}</div>
@@ -1563,14 +1671,14 @@ screens.pass = async () => {
   for (const ev of ['pointerup', 'pointerleave']) road.addEventListener(ev, () => { drag = null; });
 
   on('#back', 'click', () => { passTry = -1; passScroll = null; back(); });
-  const claim = (key) => { const r = passReward(+key.slice(4), key.slice(0, 4), season); save.pass.claimed[key] = true; give(r); return r; };
+  const claim = (key) => { const r = { ...rewardAt(+key.slice(4), key.slice(0, 4), season), key }; save.pass.claimed[key] = true; give(r); return r; };
   const after = (rs) => {
     if (rs.some(isCosmetic)) passTry = -1;
     persist();
     const chests = rs.filter((r) => r.chest).map((r) => r.chest);
     if (chests.length) {
       const sum = (k) => rs.reduce((n, r) => n + (r[k] || 0), 0);
-      chestShow(chests, { gold: sum('gold'), gems: sum('gems'), energy: sum('energy') }, rs.filter(isCosmetic), () => go('pass'));
+      chestShow(chests, { gold: sum('gold'), gems: sum('gems'), energy: sum('energy') }, rs.filter(isCosmetic), () => go('pass'), null, rs.filter((r) => r.chest).flatMap((r) => chestCards(r.key, r, sure)));
       return;
     }
     sfx.coin();
@@ -1581,20 +1689,23 @@ screens.pass = async () => {
   on('[data-cl]', 'click', (e, el) => {
     if (moved) return;
     const key = el.dataset.cl, t = +key.slice(4);
-    if (claimable.includes(key)) { after([claim(key)]); return; }
+    const r = rewardAt(t, key.slice(0, 4), season), ready = claimable.includes(key);
+    if (r.finisher) { finisherCard(r.finisher, save.pass.claimed[key] ? T('pass.cell.claimed') : ready ? '' : T(owned ? 'fin.at' : 'fin.at.paid', t), ready ? () => after([claim(key)]) : null); return; }
+    if (ready) { after([claim(key)]); return; }
+    if (r.chest && sure[t] && !save.pass.claimed[key]) { chestInside(r, sure[t], T(owned ? 'fin.at' : 'fin.at.paid', t)); return; }
     // any other card says what it is
-    const r = passReward(t, key.slice(0, 4), season);
     const parts = [T('pass.tier', t, PASS_TIERS), rewardKind(r), isCosmetic(r) || r.chest ? rewardName(r) : rewardAmount(r) + (r.gold ? ' ' + T('pass.unit.gold') : ''),
       save.pass.claimed[key] ? T('pass.cell.claimed') : key.startsWith('paid') && !owned ? T('pass.cell.locked') : ''];
     toast(parts.filter(Boolean).join(' \u00b7 '));
   });
   on('#all', 'click', () => after(claimable.map(claim)));
   on('#buy', 'click', () => { save.pass.owned = true; persist(); toast(T('pass.bought')); go('pass'); });
-  on('#robe', 'click', wardrobe);
+  on('#robe', 'click', () => wardrobe());
+  on('#fin', 'click', () => { const key = 'paid' + FINISHER_TIER, ready = claimable.includes(key); finisherCard(prize, save.pass.claimed[key] ? T('pass.cell.claimed') : ready ? '' : T(owned ? 'fin.at' : 'fin.at.paid', FINISHER_TIER), ready ? () => after([claim(key)]) : null); });
   on('#loop', 'click', () => {
     if (!loopReady) return;
     save.set.loopDay = day; const g = { gold: 450, gems: 10 }; give(g);
-    chestShow(['silver'], g, [], () => go('pass'));
+    chestShow(['silver'], g, [], () => go('pass'), null, loopCards.map(addCard));
   });
   on('[data-sw]', 'click', (e, el) => {
     const v = +el.dataset.sw;
@@ -1732,7 +1843,7 @@ screens.album = ({ tab = 0, pick = null } = {}) => {
     save.albumPaid[goal.id] = 1; if (!goal.lv) save.nameStyle = tab;
     const g = { gold: 1500 + Math.floor(Math.random() * 1001), gems: 30 }; give(g);
     const title = goal.lv ? null : { art: ic('star'), name: T('album.title.set.' + tab), note: T('album.reward.style'), color: '#E8B04B', rare: true };
-    chestShow(['gold'], g, [], () => go('album', { tab }), { title: T('gear.chest.gold').toLocaleUpperCase('tr'), items: title ? [title] : [] }, false); // set chests hold no cards
+    chestShow(['gold'], g, [], () => go('album', { tab }), { title: T('gear.chest.gold').toLocaleUpperCase('tr'), items: title ? [title] : [] }, []); // set chests hold no cards
   });
   on('[data-i]', 'click', (e, el) => {
     sel = +el.dataset.i;

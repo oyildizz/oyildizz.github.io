@@ -2,7 +2,7 @@
 export let STR = {};
 // Fails when the texts did not come: without them no screen can be read, so the start screen offers a retry.
 export async function loadStrings() {
-  const r = await fetch('./strings.json?v=29');
+  const r = await fetch('./strings.json?v=30');
   if (!r.ok) throw new Error('strings ' + r.status);
   STR = await r.json();
 }
@@ -326,11 +326,13 @@ export const STORE = [
 const istanbul = () => new Date(Date.now() + 3 * 36e5);
 export const today = () => istanbul().toISOString().slice(0, 10);
 export const dayNo = (day) => Math.round(Date.parse(day) / 864e5);
-export const month = () => today().slice(0, 7);
-// A pass season is a calendar month, the first one January 2027; the months of testing before it count as the first too.
+// A pass season is a calendar month, the first one January 2027. The days before it already belong to that first season,
+// which then simply runs until 31 January.
+const FIRST_MONTH = '2027-01';
+export const month = () => { const m = today().slice(0, 7); return m < FIRST_MONTH ? FIRST_MONTH : m; };
 export const seasonNo = (m = month()) => Math.max(1, (m.slice(0, 4) - 2027) * 12 + +m.slice(5));
 // Days until the season ends, the running one included.
-export function seasonDaysLeft() { const d = istanbul(); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate() - d.getUTCDate() + 1; }
+export function seasonDaysLeft() { const [y, m] = month().split('-'); return Math.round((Date.UTC(+y, +m, 1) - Date.parse(today())) / 864e5); }
 export const PASS_TIERS = 30;
 export const PASS_POINTS_PER_TIER = 100;
 // Season fighter set (mirrors Unity SeasonSet and SeasonLooks): 12 season colours, 3 outfit colours each,
@@ -340,8 +342,11 @@ export const SEASON_RIM = [0xE8B04B, 0xFFFFFF, 0xE1252B, 0xFFF0C0, 0xD8FF7A, 0x7
 export const HIT_TINTS = ['#FF6A1E', '#7FD6FF', '#8BFF4A', '#B06BFF', '#E8B04B', '#FF3FA4'];
 export const OUTFIT_TIERS = [1, 10, 30];
 const wrap = (v, n) => ((v % n) + n) % n;
+// The finisher of each season (finishers.js), at tier 25 of the paid lane; after the ninth season they come round again.
+export const SEASON_FINISHERS = ['kor', 'salter', 'yildirim', 'altin', 'donma', 'gong', 'ipler', 'uc_aci', 'sessizlik'];
+export const FINISHER_TIER = 25;
 // save.pass.season is the number on screen (1 = first season); the pools count from 0, as in Unity.
-export const seasonSet = (season) => ({ look: wrap(season - 1, 12), move: wrap(season - 1, 4), hit: wrap(season, 6), entrance: wrap(season + 1, 4) });
+export const seasonSet = (season) => ({ look: wrap(season - 1, 12), move: wrap(season - 1, 4), hit: wrap(season, 6), entrance: wrap(season + 1, 4), finisher: SEASON_FINISHERS[wrap(season - 1, SEASON_FINISHERS.length)] });
 const luma = (c) => (0.2126 * ((c >> 16) & 255) + 0.7152 * ((c >> 8) & 255) + 0.0722 * (c & 255)) / 255;
 // Main and trim colour of one outfit variant: 0 the season colour, 1 night, 2 gold.
 export function outfitColors(season, variant) {
@@ -350,7 +355,8 @@ export function outfitColors(season, variant) {
   if (variant === 2) return { main: 0xE8B04B, trim: luma(main) > 0.55 ? 0x101014 : main, glove: 0xE8B04B };
   return { main, trim: rim };
 }
-export function passReward(tier, lane, season = 1) {
+// `owned`: the pieces the player has (save.set.owned). A finisher won in an earlier season makes room for a gold chest.
+export function passReward(tier, lane, season = 1, owned = []) {
   // tier is 1-based. Free lane: gold, energy and a chest every fifth tier. Paid lane: the season fighter set.
   if (lane === 'free') {
     if (tier % 5 === 0) return tier === 30 ? { chest: 'gold', gold: 900, gems: 25 } : tier >= 15 ? { chest: 'silver', gold: 450, gems: 10 } : { chest: 'bronze', gold: 220, gems: 5 };
@@ -364,7 +370,7 @@ export function passReward(tier, lane, season = 1) {
     case 10: return { outfit: 1 };
     case 15: return { move: set.move };
     case 20: return { entrance: set.entrance };
-    case 25: return { chest: 'gold', gold: 900, gems: 25 };
+    case FINISHER_TIER: return owned.some((o) => { const [kind, id, won] = o.split(':'); return kind === 'finisher' && id === set.finisher && +won !== season; }) ? { chest: 'gold', gold: 900, gems: 25 } : { finisher: set.finisher };
     case 30: return { outfit: 2 };
   }
   if (tier % 5 === 3) return { chest: 'silver', gold: 450, gems: 10 };
@@ -379,7 +385,7 @@ export function passLook(save, tryVariant = -1) {
   const c = outfitColors((tryVariant < 0 && save.set.worn.season) || save.pass.season, v); // an older season's set keeps its colours
   return { glove: c.glove != null ? c.glove : c.main, robe: c.main, trim: c.trim, band: c.main };
 }
-export const isCosmetic = (r) => r.outfit != null || r.hit != null || r.move != null || r.entrance != null;
+export const isCosmetic = (r) => r.outfit != null || r.hit != null || r.move != null || r.entrance != null || r.finisher != null;
 
 export const ALBUM_KEYS = [
   '00.cemil', '01.elif', '02.tayfun', '03.riza', '04.nuri', '05.mahmut', '06.deniz', '07.sami', '08.hulya', '09.ayla',

@@ -367,7 +367,8 @@ export class Fighter {
   setRobe(on) { if (this.person && this.opts.robe != null) this.person.robe(on); }
   dispose() {
     if (this.person && this.person.dispose) this.person.dispose();
-    this.mixer.stopAllAction(); this.root.removeFromParent(); for (const m of this.mats) m.dispose(); for (const m of this.gearMats) m.dispose(); }
+    this.root.traverse((o) => { if (o.isSkinnedMesh) o.skeleton.dispose(); }); // the picture of its bones on the graphics card
+    this.mixer.stopAllAction(); this.mixer.uncacheRoot(this.body); this.root.removeFromParent(); for (const m of this.mats) m.dispose(); for (const m of this.gearMats) m.dispose(); }
 }
 
 export async function makeFighter(name, opts = {}) {

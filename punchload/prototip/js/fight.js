@@ -680,7 +680,7 @@ export class Fight {
     const others = this.enemies.filter((x) => x !== e && !x.dead).map((x) => ({ f: x.f, move: (wX, z) => { x.lx = -wX; x.lz = z; x.f.root.position.set(wX, 0, z); } }));
     if (this.ref) others.push({ f: this.ref.f, move: (wX, z) => { const q = this.ref; q.x = wX; q.z = z; q.f.root.position.set(wX, 0, z); q.f.setBase('Idle_Loop', 1, 0.05); } });
     const tape = this.tape && this.tape.foe === e && this.tape.n > 4 ? this.tape : null; if (tape) tape.take(this.t);
-    D.play({ winner: this.player, rival: e, others, layer: this.ui.fx, word: T('game.banner.knockout'), tape, hitAt: this.t }, b, this.save.finisher || null);
+    D.play({ winner: this.player, rival: e, others, layer: this.ui.fx, word: T('game.banner.knockout'), tape, hitAt: this.t, tints: this.save.finTint }, b, this.save.finisher || null); this.finisher = D.id;
     const hud = document.getElementById('hud'); if (hud) hud.classList.add('over');
     if (crowd) this.excite = 1;
   }
@@ -1041,7 +1041,7 @@ export class Fight {
     const hpFrac = Math.max(0, P.hp / P.max);
     const stars = won ? (hpFrac > 0.7 ? 3 : hpFrac > 0.35 ? 2 : 1) : 0;
     const acc = this.stats.swings ? Math.round((this.stats.hits / Math.max(this.stats.swings, this.stats.hits)) * 100) : 0;
-    this.o.onEnd({ won, stars, secs, hpFrac, dmg: this.stats.dmg, acc, maxCombo: this.stats.maxCombo, punchKo: this.stats.punchKo, cage: !!this.mods.cageMatch, info: this.info, wave: this.waveIndex + 1 });
+    this.o.onEnd({ won, stars, secs, hpFrac, dmg: this.stats.dmg, acc, maxCombo: this.stats.maxCombo, punchKo: this.stats.punchKo, cage: !!this.mods.cageMatch, info: this.info, wave: this.waveIndex + 1, finisher: this.finisher || null });
   }
 
   // ---------- prologue ----------
@@ -1098,7 +1098,7 @@ class Preview extends Fight {
 }
 export async function previewFinisher(id, save, { layer, onEnd } = {}) {
   const ui = new Proxy({ fx: layer }, { get: (t, k) => (k in t ? t[k] : () => {}) });
-  const F = new Preview({ level: 1, id, save: { ...save, finisher: id, set: null }, ui, onEnd: onEnd || (() => {}) }); await F.start(); return F;
+  const F = new Preview({ level: 6, id, save: { ...save, finisher: id, set: null }, ui, onEnd: onEnd || (() => {}) }); await F.start(); return F;
 }
 
 function dist2(ax, az, bx, bz) { const dx = ax - bx, dz = az - bz; return dx * dx + dz * dz; }
