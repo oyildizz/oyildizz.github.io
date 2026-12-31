@@ -1,7 +1,7 @@
 // The fight: duel, crowd waves and the prologue final. Logic coordinates: lx = screen right, lz = into the screen.
 // World coordinates mirror x (the camera looks down +z, so screen right is -x).
 import { THREE, Ring, FaceOff, facePicture, drawHidden, makeFighter, preloadBody, slowMo, view } from './engine.js';
-import { TUNE, punchPower, playerHealth, rivalHealth, CARDS, T, levelInfo, GLOVES, WEAPONS, passLook, RIVAL_BODY, crowdLooks, rivalLook, playerLook } from './data.js';
+import { TUNE, punchPower, playerHealth, rivalHealth, CARDS, T, levelInfo, GLOVES, WEAPONS, SKILLS, gearPower, passLook, RIVAL_BODY, crowdLooks, rivalLook, playerLook } from './data.js';
 import { sfx } from './sfx.js';
 
 const R = TUNE.rival;
@@ -38,9 +38,11 @@ export class Fight {
   constructor(opts) {
     this.o = opts; this.ui = opts.ui; this.save = opts.save;
     this.info = opts.prologue ? prologueInfo() : levelInfo(opts.level);
+    this.skill = opts.prologue ? null : SKILLS.find((k) => k.id === opts.save.skill) || SKILLS[0]; this.skillGrow = this.skill ? gearPower(opts.save, this.skill.id) : 1;
+    this.skillCd = TUNE.skill.first; this.skillT = 0; this.ammoMax = 0;
     this.t = 0; this.state = 'loading'; this.enemies = []; this.cards = []; this.picked = false;
     this.stats = { dmg: 0, hits: 0, swings: 0, maxCombo: 0, combo: 0, punchKo: 0, kicks: 0 };
-    this.input = { x: 0, z: 0, attack: false, dash: false, kick: false };
+    this.input = { x: 0, z: 0, attack: false, dash: false, kick: false, skill: false };
     this.waveIndex = 0; this.pending = []; this.spawned = 0;
     this.excite = 0.2; this.timeScale = 1;
     this.lastBreath = null; this.lastBreathUsed = false; this.revived = false;
@@ -57,6 +59,7 @@ export class Fight {
     const glove = pro ? GLOVES[0] : GLOVES.find((g) => g.id === s.glove) || GLOVES[0];
     const weapon = pro ? WEAPONS.find((w) => w.id === 'machine_gun') : WEAPONS.find((w) => w.id === s.weapon) || WEAPONS[0];
     this.glove = glove; this.weapon = weapon;
+    this.gunPower = pro ? 1 : gearPower(s, weapon.id);
     const model = pro ? 'FighterA' : s.model || 'FighterA';
     const look = pro ? null : passLook(s);
     const p = await makeFighter(model, { ...playerLook(pro ? null : s), glove: look ? look.glove : null, gearTint: !!look, gear: glove.icon, gun: weapon.icon, gunOn: false, robe: look && look.robe, trim: look && look.trim, band: look && look.band, robeOn: false });
@@ -180,6 +183,8 @@ export class Fight {
   update(dt, rdt) {
     this.t += dt;
     const P = this.player;
+    // A press waits a moment for its turn and is then forgotten.
+    for (const k of ['dash', 'kick', 'skill']) { const v = this.input[k]; this.input[k] = !v || this.state !== 'fight' ? false : v === true ? TUNE.pressKeep : v > rdt ? v - rdt : false; }
     if (this.state === 'intro') {
       if (this.face) {
         faceOff.update(rdt);
@@ -201,6 +206,7 @@ export class Fight {
       this.playerUpdate(dt);
       for (const e of this.enemies) if (!e.dead) this.enemyUpdate(e, dt);
       this.separate();
+      this.skillUpdate(dt);
       this.spawnUpdate(dt);
       this.lastBreathUpdate(rdt);
       this.checkCards();
@@ -372,6 +378,7 @@ export class Fight {
       const l = Math.hypot(dx, dz) || 1;
       P.dashDir = [dx / l, dz / l]; P.dashT = TUNE.dash.time; P.iframes = TUNE.dash.iframes;
       P.dashCd = TUNE.dash.cooldown * (this.mods.lightStep ? 0.7 : 1) * (1 - (this.info.prologue ? 4 : this.save.stats.agility) * 0.015);
+      P.dashMax = P.dashCd;
       P.dashStrike = this.mods.dashStrike ? 0.9 : 0;
       this.faceDir(P, P.dashDir[0], P.dashDir[1]);
       sfx.whoosh();
@@ -478,7 +485,7 @@ export class Fight {
     const to = new THREE.Vector3(wx(target.lx) + rand(-0.12, 0.12), rand(1.1, 1.45), target.lz + rand(-0.12, 0.12));
     this.tracer(from, to);
     sfx.shot(this.weapon.icon);
-    let dmg = this.weapon.dmg * (1 + (this.info.prologue ? 4 : this.save.stats.accuracy) * 0.04) * (this.info.prologue ? 3 : 1);
+    let dmg = this.weapon.dmg * this.gunPower * (1 + (this.info.prologue ? 4 : this.save.stats.accuracy) * 0.04) * (this.info.prologue ? 3 : 1);
     if (target.kind === 'armored') dmg *= 0.5;
     if (this.mods.lastRounds && this.ammo < 3) dmg *= 2;
     this.damageEnemy(target, dmg, 'shot');
@@ -560,6 +567,7 @@ export class Fight {
       } else {
         let dmg = c.p.dmg * P.power;
         if (this.mods.ironFist) dmg *= 1.4;
+        if (this.skillT > 0 && this.skill.punch) dmg *= this.skill.punch;
         if (this.mods.comboMaster && c.idx === 2) dmg *= 3;
         if (this.mods.onePunch) dmg *= 3;
         if (P.dashStrike > 0) { dmg *= 2; P.dashStrike = 0; this.ui.float(e, T('game.float.dash_strike'), 'teal'); }
@@ -605,7 +613,7 @@ export class Fight {
     if (src !== 'shot' && !e.guard) { slowMo(0.03, heavy ? 0.1 : idx === 2 ? 0.075 : 0.045); if (src !== 'kick') this.sweat(e, dir, heavy ? 26 : 12, heavy); }
     e.lastBlow = { dir, power: heavy ? 1.35 : idx === 2 ? 1.1 : src === 'shot' ? 0.7 : 0.85, up: idx === 3 && src === 'punch' ? 1 : 0.15 };
     this.excite = Math.min(1, this.excite + 0.06);
-    if (e.hp <= 0) { this.knockout(e, src); return; }
+    if (e.hp <= 0) { if (src === 'shot' && this.o.onTask) this.o.onTask('gun_ko'); this.knockout(e, src); return; }
     if (!e.guard && e.state !== 'strike') {
       const committed = e.ai && (e.ai.s === 'windup' || e.ai.s === 'strike');
       if (e.ai) this.stagger(e, src);
@@ -658,6 +666,7 @@ export class Fight {
   }
 
   win() {
+    if (this.lastBreath) { this.lastBreath = null; this.ui.lastBreath(null, true); } // the winning blow ends it too
     this.state = 'ko'; this.endT = 0;
     slowMo(0.3, 1.1);
     this.ui.banner(T('game.banner.knockout'), 'big');
@@ -792,6 +801,7 @@ export class Fight {
     const yaw = e.yawL || 0;
     if (d > reach + 0.25 || (d > 0.3 && (dx * Math.sin(yaw) + dz * Math.cos(yaw)) / d < 0.3)) return;
     if (P.iframes > 0) { this.ui.float(P, T('game.float.dodge'), 'teal'); return; }
+    if (this.wall && this.beyondWall(e)) { this.ui.float(P, T('game.float.block'), 'teal'); sfx.block(); return; }
     if (this.mods.shield > 0) { this.mods.shield--; this.ui.float(P, T('hud.shield', this.mods.shield), 'teal'); sfx.block(); return; }
     let dmg = R.dmg[c.hit] * e.power;
     if (this.info.prologue && e.kind !== 'boss') dmg *= 0.25;
@@ -828,6 +838,7 @@ export class Fight {
       this.spawnCrowdEnemy(kind).finally(() => { this.spawning = false; });
     }
     if (!this.pending.length && !this.spawning && alive === 0 && this.state === 'fight') {
+      if (this.lastBreath) { this.endLastBreath(true); return; } // nobody left to hit: back on the feet
       if (this.waveIndex + 1 < this.waves.length) {
         if (this.mods.secondWind) this.player.hp = Math.min(this.player.max, this.player.hp + this.player.max * 0.15);
         if (this.waveIndex === 0 && !this.picked && !this.info.prologue) { this.picked = true; this.openCards(() => this.queueWave(1)); }
@@ -837,7 +848,7 @@ export class Fight {
   }
 
   checkCards() {
-    if (this.info.type === 'crowd' || this.info.prologue || this.picked || !this.rival || this.rival.dead) return;
+    if (this.info.type === 'crowd' || this.info.prologue || this.picked || this.lastBreath || !this.rival || this.rival.dead) return;
     if (this.rival.hp <= this.rival.max * 0.5) { this.picked = true; this.openCards(); }
   }
 
@@ -873,6 +884,50 @@ export class Fight {
       case 'second_wind': m.secondWind = true; break;
     }
     this.cardsPicked = (this.cardsPicked || []).concat(c.id);
+  }
+
+  // ---------- the equipped skill ----------
+  // An ammo box, `k` times its size. Nothing in a fight without a gun.
+  addAmmo(k) {
+    if (!this.ammoMax) return;
+    const n = Math.ceil(this.ammoMax * TUNE.ammoBox * k); this.ammo = Math.max(this.ammo, Math.min(this.ammoMax, this.ammo + n)); this.gunDrop = 0;
+    this.player.f.holdGun(this.weapon.icon); this.ui.float(this.player, T('game.float.ammo', n), 'gold');
+  }
+  // Why the skill can't be used at all in this fight ('' when it can).
+  get skillOff() { return this.skill && this.skill.id === 'magazine' && !this.ammoMax ? T('fight.skill.no_gun') : ''; }
+  skillUpdate(dt) {
+    this.skillCd = Math.max(0, this.skillCd - dt); this.skillT = Math.max(0, this.skillT - dt);
+    if (this.input.skill && this.skill && this.skillCd <= 0 && !this.lastBreath) { this.input.skill = false; this.useSkill(); }
+    const w = this.wall; if (!w) return;
+    if (this.skillT <= 0) { this.dropWall(); return; }
+    w.mesh.material.opacity = 0.5 * Math.min(1, this.skillT * 4);
+    for (const e of this.enemies) if (!e.dead && w.held.has(e)) {
+      const ax = e.lx - w.x, az = e.lz - w.z, on = ax * w.nx + az * w.nz, side = Math.abs(ax * w.nz - az * w.nx);
+      if (on < 0.5 && on > -2 && side < w.half) { e.lx += w.nx * (0.5 - on); e.lz += w.nz * (0.5 - on); this.bound(e); }
+    }
+  }
+  dropWall() { const w = this.wall; w.mesh.removeFromParent(); w.mesh.geometry.dispose(); w.mesh.material.dispose(); this.wall = null; }
+  beyondWall(e) { const w = this.wall; return w.held.has(e) && (e.lx - w.x) * w.nx + (e.lz - w.z) * w.nz > 0; }
+  useSkill() {
+    const P = this.player, K = this.skill;
+    if (this.skillOff) { this.ui.float(P, this.skillOff, 'muted'); return; }
+    this.skillCd = TUNE.skill.cooldown; this.skillT = this.skillMax = K.secs * this.skillGrow; this.excite = 1;
+    this.ui.banner(T('card.skill.' + K.id + '.name') + '!', 'gold'); sfx.charge();
+    if (K.id === 'magazine') this.addAmmo(this.skillGrow);
+    else if (K.id === 'rage') { P.f.flash = P.f.flashMax = 0.5; P.f.flashRed = true; } else if (K.id === 'roar') {
+      sfx.cheer(); this.shake = 0.35; this.r.bits.dust(wx(P.lx), P.lz, 16);
+      for (const e of this.enemies) if (!e.dead && dist2(e.lx, e.lz, P.lx, P.lz) < K.range * K.range) {
+        e.stun = this.skillT; e.contact = null; e.step = null; e.ai.plan = []; e.ai.s = 'approach'; e.ai.t = 0.3; e.f.motion.woozy = 1;
+        if (e.guard) { e.guard = false; e.f.guard(false); }
+      }
+    } else if (K.id === 'wall') {
+      const t = this.nearestEnemy(P, 99), dx = t ? t.lx - P.lx : Math.sin(P.yawL || 0), dz = t ? t.lz - P.lz : Math.cos(P.yawL || 0), d = Math.hypot(dx, dz) || 1, nx = dx / d, nz = dz / d;
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(K.width, 2.1, 0.08), new THREE.MeshBasicMaterial({ color: 0xE1252B, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false }));
+      const x = P.lx + nx * K.ahead, z = P.lz + nz * K.ahead;
+      mesh.position.set(wx(x), 1.05, z); mesh.rotation.y = Math.atan2(wx(nx), nz); this.r.scene.add(mesh);
+      this.wall = { x, z, nx, nz, half: K.width / 2 + 0.3, mesh, held: new Set(this.enemies.filter((e) => !e.dead && (e.lx - P.lx) * nx + (e.lz - P.lz) * nz > 0)) };
+      for (const e of this.wall.held) { e.contact = null; }
+    }
   }
 
   // ---------- last breath, loss and revive ----------
@@ -921,16 +976,23 @@ export class Fight {
 
   revive() {
     const P = this.player;
-    this.revived = true; P.hp = Math.round(P.max * 0.5); P.iframes = 1.5;
+    // Exactly what the offer says: health, a safe moment (not in a cage match), a shockwave and an ammo box.
+    this.revived = true; P.hp = Math.round(P.max * TUNE.revive.hp); P.iframes = this.mods.cageMatch ? 0 : TUNE.revive.safe;
     { const h = P.f.bones['DEF-hips'].getWorldPosition(new THREE.Vector3()); P.lx = -h.x; P.lz = h.z; this.bound(P); }
     P.f.motion.stand(); P.f.oneShot('Mx_GetUp', { from: 3.2, speed: 2.4, hold: 0.9 });
-    for (const e of this.enemies) if (!e.dead) { e.ai.s = 'retreat'; e.ai.t = 1; }
+    for (const e of this.enemies) if (!e.dead) {
+      e.ai.s = 'retreat'; e.ai.t = 1;
+      const dx = e.lx - P.lx, dz = e.lz - P.lz, d = Math.hypot(dx, dz) || 1; if (d < TUNE.revive.range) this.push(e, dx / d, dz / d, TUNE.revive.push);
+    }
+    this.r.bits.dust(wx(P.lx), P.lz, 16); this.shake = 0.4;
+    this.addAmmo(1);
     this.state = 'fight';
     this.ui.banner(T('revive.banner'), 'gold');
   }
 
   endUpdate(dt) {
     this.endT += dt;
+    if (this.wall) this.dropWall();
     const P = this.player;
     for (const e of this.enemies) if (!e.dead) { e.f.setBase('Guard', 1); e.f.motion.woozy = 0; }
     if (this.state === 'ko' && this.endT > 0.9) {
@@ -981,6 +1043,7 @@ export class Fight {
 
   dispose() {
     this.gone = true;
+    if (this.wall) this.dropWall();
     if (this.face && faceOff && faceOff.all) { faceOff.leave(); this.face = false; }
     for (const e of this.enemies) e.f.dispose();
     if (this.player) this.player.f.dispose();

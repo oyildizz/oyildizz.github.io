@@ -1,7 +1,10 @@
 // Game data for the Punchload web prototype. Mirrors the Unity V1 rules in a simplified form.
 export let STR = {};
+// Fails when the texts did not come: without them no screen can be read, so the start screen offers a retry.
 export async function loadStrings() {
-  try { STR = await (await fetch('./strings.json?v=24')).json(); } catch (e) { STR = {}; }
+  const r = await fetch('./strings.json?v=29');
+  if (!r.ok) throw new Error('strings ' + r.status);
+  STR = await r.json();
 }
 export function T(key, ...args) {
   let s = STR[key];
@@ -190,20 +193,26 @@ function crowdWaves(L, stage) {
   ];
 }
 
-// Average punch of the player (the four of a chain), with the worn glove.
+// Every level of a glove, a weapon or a skill makes it this much stronger, exactly as the gear screen says.
+export const GEAR_MAX_LEVEL = 10, GEAR_LEVEL_GAIN = 0.08;
+export const gearGrow = (lv) => 1 + (lv - 1) * GEAR_LEVEL_GAIN;
+export const gearPower = (save, id) => gearGrow((save.gearLv && save.gearLv[id]) || 1);
+// Average punch of the player (the four of a chain), with the worn glove but without its level.
+const barePunch = (save, g) => (1 + save.stats.power * 0.04 + ((save.maxLevel || save.level) - 1) * 0.01) * g.dmg;
 export function punchPower(save, glove) {
   const g = glove || GLOVES.find((x) => x.id === save.glove) || GLOVES[0];
-  return (1 + save.stats.power * 0.04 + (save.level - 1) * 0.01) * g.dmg;
+  return barePunch(save, g) * gearPower(save, g.id);
 }
 // Only the gym (stamina) makes the player's health grow.
 export const playerHealth = (stamina) => Math.round(TUNE.playerHp + stamina * 6);
 // A named rival's health. It grows with the levels, and a player who is far stronger than the level still has to
-// land about this many punches: every upgrade shortens the fight, but nobody falls in two seconds.
+// land about this many punches: every upgrade shortens the fight, but nobody falls in two seconds. The glove's level
+// is left out of the count, so what the gold bought is felt in full.
 const LAST = { duel: 14, mini_boss: 30, champion: 42 };
 export function rivalHealth(L, save) {
   const base = L.hp * L.diff, chain = TUNE.punch.reduce((a, p) => a + p.dmg, 0) / TUNE.punch.length;
-  const speed = (GLOVES.find((x) => x.id === save.glove) || GLOVES[0]).speed;
-  const full = (LAST[L.type] || LAST.duel) * chain * punchPower(save) * speed;
+  const g = GLOVES.find((x) => x.id === save.glove) || GLOVES[0];
+  const full = (LAST[L.type] || LAST.duel) * chain * barePunch(save, g) * g.speed;
   return Math.round(full > base ? Math.pow(base, 0.2) * Math.pow(full, 0.8) : base);
 }
 
@@ -228,6 +237,12 @@ export const TUNE = {
   kick: { clip: 'Mx_Kick', dmg: 9, contact: 0.2, stay: 0.32, cooldown: 2.6 },
   dash: { dist: 3.6, time: 0.2, iframes: 0.28, cooldown: 1.2 },
   shot: { dmg: 6, range: 9.5, rate: 0.28 },
+  // A press of kick, dash or skill waits this long for its turn; an older one is forgotten.
+  pressKeep: 0.15,
+  // Seconds before the skill can be used again, and for the first time after the bell. What each skill does is in SKILLS.
+  skill: { cooldown: 18, first: 4 },
+  ammoBox: 0.25, // of the weapon's full load
+  revive: { hp: 0.5, safe: 3, range: 4, push: 3 },
   rival: {
     attackRange: 1.7, chaseBoost: 1.35,
     windUp: 0.3, hitGap: 0.28, recover: 0.25, guardMin: 0.8, guardMax: 1.6, guardTaken: 0.25,
@@ -279,24 +294,36 @@ export const WEAPONS = [
   { id: 'machine_gun', icon: 'MachineGun', ammo: 60, dmg: 3.2, rate: 0.1, unlock: 15 },
   { id: 'sniper', icon: 'Sniper', ammo: 6, dmg: 28, rate: 0.9, unlock: 24 },
 ];
+// The numbers of the game (SkillTuning): `secs` grows with the skill's level, the magazine's box does the same.
 export const SKILLS = [
-  { id: 'rage', icon: 'Rage' }, { id: 'roar', icon: 'Roar' }, { id: 'wall', icon: 'Wall' }, { id: 'magazine', icon: 'Magazine' },
+  { id: 'rage', icon: 'Rage', secs: 5, punch: 1.5 }, { id: 'roar', icon: 'Roar', secs: 2, range: 4.5 },
+  { id: 'wall', icon: 'Wall', secs: 2, width: 4.4, ahead: 1.4 }, { id: 'magazine', icon: 'Magazine', secs: 0 },
 ];
 
+// What the piggy bank and the weekly card do (spec 8.7).
+export const PIGGY = { perWin: 5, open: 150, max: 500 };
+export const WEEKLY = { days: 7, energy: 5, gems: 30 };
+// The packs of the spec's table. `price` is the real price (this prototype gives everything for free), `cost` is paid in gems.
 export const STORE = [
-  { id: 'starter', img: 'Starter', tab: 'featured', title: () => T('store.starter.title'), body: 'store.starter.body', give: { energy: 5, gems: 120 } },
-  { id: 'weekly', img: 'WeeklyCard', tab: 'featured', title: () => T('store.weekly.title'), body: 'store.weekly.body', give: { energy: 2, gems: 20 } },
-  { id: 'ad_pass', img: 'AdPass', tab: 'featured', title: () => T('store.ad_pass.title'), body: 'store.ad_pass.body', give: { adPass: true } },
-  { id: 'silver', img: 'ChestSilver', tab: 'featured', title: () => T('store.silver.title'), body: 'store.silver.body', give: { gold: 600, gems: 10 } },
-  { id: 'piggy', img: 'PiggyBank', tab: 'featured', title: () => T('store.piggy.title'), body: 'store.piggy.body', give: { piggy: true } },
-  { id: 'energy1', img: 'Energy1', tab: 'currency', title: () => T('store.energy.title', 1), body: 'store.energy.body', give: { energy: 1 } },
-  { id: 'energy2', img: 'Energy2', tab: 'currency', title: () => T('store.energy.title', 3), body: 'store.energy.body', give: { energy: 3 } },
-  { id: 'full', img: 'FullEnergy', tab: 'currency', title: () => T('store.full_energy.title'), body: 'store.full_energy.body', give: { fullEnergy: true } },
-  { id: 'gems1', img: 'Gems1', tab: 'currency', title: () => T('store.gems.amount', 80), body: 'store.gems.base', give: { gems: 80 } },
-  { id: 'gems2', img: 'Gems2', tab: 'currency', title: () => T('store.gems.amount', 450), body: 'store.gems.bonus', give: { gems: 450 } },
-  { id: 'gems3', img: 'Gems3', tab: 'currency', title: () => T('store.gems.amount', 1000), body: 'store.gems.bonus', give: { gems: 1000 } },
+  { id: 'starter', img: 'Starter', tab: 'featured', price: '1,99 $', title: () => T('store.starter.title'), give: { energy: 10, gems: 200 } },
+  { id: 'weekly', img: 'WeeklyCard', tab: 'featured', price: '2,99 $', title: () => T('store.weekly.title') },
+  { id: 'piggy', img: 'PiggyBank', tab: 'featured', price: '1,99 $', title: () => T('store.piggy.title') },
+  { id: 'ad_pass', img: 'AdPass', tab: 'featured', price: '4,99 $', title: () => T('store.ad_pass.title'), give: { adPass: true } },
+  { id: 'full', img: 'FullEnergy', tab: 'currency', cost: 40, title: () => T('store.full_energy.title'), give: { fullEnergy: true } },
+  { id: 'silver', img: 'ChestSilver', tab: 'currency', cost: 150, title: () => T('store.silver.title'), give: { gold: 600, gems: 10 } },
+  ...[[10, '0,99 $'], [30, '2,49 $'], [80, '4,99 $']].map(([n, price], i) => ({ id: 'energy' + (i + 1), img: 'Energy' + (i + 1), tab: 'currency', price, title: () => T('store.energy.title', n), give: { energy: n } })),
+  ...[[100, '0,99 $'], [550, '4,99 $'], [1200, '9,99 $'], [2500, '19,99 $'], [6500, '49,99 $']].map(([n, price], i) => ({ id: 'gems' + (i + 1), img: 'Gems' + (i + 1), tab: 'currency', price, title: () => T('store.gems.amount', n.toLocaleString('tr-TR')), bonus: [0, 10, 20, 26, 30][i], give: { gems: n } })),
 ];
 
+// The game's day and month turn at midnight in Istanbul (UTC+3 all year), wherever the phone is.
+const istanbul = () => new Date(Date.now() + 3 * 36e5);
+export const today = () => istanbul().toISOString().slice(0, 10);
+export const dayNo = (day) => Math.round(Date.parse(day) / 864e5);
+export const month = () => today().slice(0, 7);
+// A pass season is a calendar month, the first one January 2027; the months of testing before it count as the first too.
+export const seasonNo = (m = month()) => Math.max(1, (m.slice(0, 4) - 2027) * 12 + +m.slice(5));
+// Days until the season ends, the running one included.
+export function seasonDaysLeft() { const d = istanbul(); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate() - d.getUTCDate() + 1; }
 export const PASS_TIERS = 30;
 export const PASS_POINTS_PER_TIER = 100;
 // Season fighter set (mirrors Unity SeasonSet and SeasonLooks): 12 season colours, 3 outfit colours each,
@@ -342,7 +369,7 @@ export function passLook(save, tryVariant = -1) {
   const worn = save.set && save.set.worn ? save.set.worn.outfit : -1;
   const v = tryVariant >= 0 ? tryVariant : worn;
   if (v == null || v < 0) return save.passGlove ? { glove: 0x3DA89F } : null;
-  const c = outfitColors(save.pass.season, v);
+  const c = outfitColors((tryVariant < 0 && save.set.worn.season) || save.pass.season, v); // an older season's set keeps its colours
   return { glove: c.glove != null ? c.glove : c.main, robe: c.main, trim: c.trim, band: c.main };
 }
 export const isCosmetic = (r) => r.outfit != null || r.hit != null || r.move != null || r.entrance != null;
