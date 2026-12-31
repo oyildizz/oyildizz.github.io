@@ -2,7 +2,7 @@
 export let STR = {};
 // Fails when the texts did not come: without them no screen can be read, so the start screen offers a retry.
 export async function loadStrings() {
-  const r = await fetch('./strings.json?v=29');
+  const r = await fetch('./strings.json?v=30');
   if (!r.ok) throw new Error('strings ' + r.status);
   STR = await r.json();
 }
