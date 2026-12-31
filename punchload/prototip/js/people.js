@@ -5,8 +5,8 @@ import * as THREE from 'three';
 
 // skin: which shared skin picture; tone: the skin colour; scalp and beard: how dense the short hair painted on the skin is.
 export const PEOPLE = {
-  FighterA: { skin: 'light', tone: 0xCF9A72, hair: 'crop', hairColor: 0x2A1B14, brow: '002', eye: 'brown', scalp: 0.75, beard: 0.55 },
-  FighterD: { skin: 'woman', tone: 0xE9B696, hair: 'ponytail01', hairColor: 0x9C2A16, brow: '006', eye: 'green', lash: '02', scalp: 0.7, beard: 0, woman: true },
+  RivalStreet: { skin: 'light', tone: 0xCF9A72, hair: 'crop', hairColor: 0x2A1B14, brow: '002', eye: 'brown', scalp: 0.75, beard: 0.55 },
+  RivalRuby: { skin: 'woman', tone: 0xE9B696, hair: 'ponytail01', hairColor: 0x9C2A16, brow: '006', eye: 'green', lash: '02', scalp: 0.7, beard: 0, woman: true },
   ChampionBerlin: { skin: 'mature', tone: 0xE8B897, hair: 'crop', hairColor: 0xA9783F, brow: '009', eye: 'blue', scalp: 0.7, beard: 0.7 },
   ChampionRio: { skin: 'dark', tone: 0x8F5B3A, hair: 'curl', hairColor: 0x15110F, brow: '003', eye: 'brown', scalp: 0.9, beard: 0.45 },
   ChampionIstanbul: { skin: 'mature', tone: 0xD8A583, hair: null, hairColor: 0x2A1C15, brow: '012', eye: 'brown', scalp: 0.85, beard: 0.5 },
@@ -18,9 +18,6 @@ export const PEOPLE = {
   RivalNoor: { skin: 'darkwoman', tone: 0x7C4B30, hair: 'curl', hairColor: 0x15110F, brow: '006', eye: 'brown', lash: '02', scalp: 0.7, beard: 0, woman: true },
   RivalMei: { skin: 'woman', tone: 0xDDA680, hair: 'ponytail01', hairColor: 0x17120F, brow: '006', eye: 'brown', lash: '02', scalp: 0.6, beard: 0, woman: true },
   RivalFreya: { skin: 'woman', tone: 0xE9B696, hair: 'braid01', hairColor: 0xC79B55, brow: '003', eye: 'blue', lash: '02', scalp: 0.5, beard: 0, woman: true },
-  // The men beside the ring wear what they always wear.
-  Referee: { skin: 'mature', tone: 0xDCAA88, hair: 'crop', hairColor: 0x3B332E, brow: '009', eye: 'brown', scalp: 0.6, beard: 0.2, staff: { Shirt: 0xDDE3EA, ShirtTrim: 0x16161B, Pants: 0x16161B, Belt: 0x0C0C0F, Shoes: 0x16161B, Sole: 0x26262C } },
-  Coach: { skin: 'mature', tone: 0xBE8662, hair: null, hairColor: 0x6E6660, brow: '012', eye: 'brown', scalp: 0.4, beard: 0.7, staff: { Shirt: 0x8E1418, ShirtTrim: 0xE8E6EE, Pants: 0x1B1D24, Belt: 0x0C0C0F, Shoes: 0xE8E6EE, Sole: 0xD9D6D0 } },
 };
 export const isPerson = (name) => !!PEOPLE[name];
 // What a part of the kit wears when the player has not picked a colour.
@@ -129,7 +126,6 @@ export class Person {
     this.parts.Brows.material.color.copy(soft.setHex(hair)).multiplyScalar(0.55);
     if (this.parts.HairEnds) { this.parts.Hair.material.color.multiplyScalar(1.5); this.parts.HairEnds.material.color.copy(this.parts.Hair.material.color); }
     this.show('Hair', head.hair !== null); this.show('HairEnds', head.hair !== null); this.show('Beard', !head.shaved);
-    if (P.staff) { for (const n in P.staff) this.color(n, P.staff[n]); return; }
     const own = kit.top === 'own', vest = kit.top === 'vest' || P.woman;
     this.color('Shorts', c.bottom); this.color('ShortsTrim', c.trim); this.color('ShortsBand', c.trim);
     this.color('Boots', c.boot); this.color('Shoes', c.boot); this.color('BootTrim', c.trim); this.color('BootLace', c.boot); this.color('Sole', 0xD9D6D0);

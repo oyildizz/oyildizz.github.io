@@ -236,6 +236,9 @@ function ropeTiming() {
   return ropeInfo;
 }
 
+// Where the coach watches from in the first gym: x, z and the way he looks.
+const COACH = [0.75, 3.9, Math.PI];
+
 export class GymRoom {
   constructor() {
     this.scene = new THREE.Scene();
@@ -263,9 +266,12 @@ export class GymRoom {
       this.scene.add(this.coach.root);
     }
     const st = STATIONS.target;
-    this.coach.root.visible = kind !== 'neighborhood';
-    this.coach.root.position.set(st.pos[0] + 1.12, 0, st.pos[1]);
-    this.coach.face(-Math.PI / 2, true);
+    // The coach is in every gym: with the pads at the pro and the camp gym, watching from beside the bag in the first one.
+    const pads = this.pads = kind !== 'neighborhood';
+    if (pads) this.coach.root.position.set(st.pos[0] + 1.12, 0, st.pos[1]); else this.coach.root.position.set(COACH[0], 0, COACH[1]);
+    this.coach.face(pads ? -Math.PI / 2 : COACH[2], true);
+    this.coach.gloves.forEach((g) => { g.visible = pads; });
+    if (!pads) { this.coach.release(0); this.coach.setBase('Idle_Talking_Loop', 1, 0); }
     this.coachGuard();
     this.board.visible = kind === 'neighborhood';
     if (fresh) {
@@ -277,7 +283,7 @@ export class GymRoom {
     }
     return fresh;
   }
-  coachGuard() { if (this.coach) this.coach.guard(true); }
+  coachGuard() { if (this.coach && this.pads) this.coach.guard(true); }
   async build(kind) {
     if (this.room) { this.scene.remove(this.room); this.room.traverse((o) => { if (o.geometry) o.geometry.dispose(); }); }
     this.kind = kind;

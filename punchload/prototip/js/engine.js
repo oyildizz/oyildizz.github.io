@@ -8,6 +8,8 @@ import { aspect, turn, viewW, viewH } from './stage.js';
 import { Motion } from './motion.js';
 import { applyBuild } from './builds.js';
 import { Person, isPerson, loadPictures } from './people.js';
+import { Original, isOriginal, loadMaps, ORIGINALS } from './originals.js';
+export { ORIGINALS };
 export { PEOPLE, KIT_COLORS } from './people.js';
 
 export { THREE };
@@ -160,8 +162,8 @@ export async function loadCore() {
   await Promise.all([loadGear('BoxingGlove'), loadGear('Fist')]);
 }
 
-export const BODY_URL = (name) => (name === 'Mannequin' ? './models/mannequin.glb' : `./models/${name}.glb`);
-export function preloadBody(name) { return Promise.all([loadGLB(BODY_URL(name)), isPerson(name) ? loadPictures(name) : null]); }
+export const BODY_URL = (name) => (name === 'Mannequin' ? './models/mannequin.glb' : `./models/${isOriginal(name) ? 'original/' : ''}${name}.glb`);
+export function preloadBody(name) { return Promise.all([loadGLB(BODY_URL(name)), isPerson(name) ? loadPictures(name) : isOriginal(name) ? loadMaps(name) : null]); }
 
 // ---------- fighter ----------
 
@@ -173,8 +175,8 @@ export class Fighter {
     this.body = SkeletonUtils.clone(gltf.scene);
     this.root.add(this.body);
     this.mats = [];
-    const bodyTint = opts.tint, person = this.person = opts.pictures ? new Person(gltf.userData.person, this.body, opts.pictures, studio()) : null;
-    if (person) { person.look(opts); this.mats = person.mats; }
+    const bodyTint = opts.tint, person = this.person = opts.maps ? new Original(gltf.userData.person, this.body, opts.maps, studio(), renderer) : opts.pictures ? new Person(gltf.userData.person, this.body, opts.pictures, studio()) : null;
+    if (person) { if (!opts.maps) person.look(opts); this.mats = person.mats; }
     this.body.traverse((o) => {
       if (o.isMesh || o.isSkinnedMesh) {
         o.castShadow = true; o.receiveShadow = false; o.frustumCulled = false;
@@ -187,6 +189,7 @@ export class Fighter {
     this.bones = {}; this.tall = 1;
     this.body.traverse((o) => { if (o.isBone) this.bones[o.name] = o; });
     if (opts.build) applyBuild(this, opts.build);
+    if (opts.maps) person.look(opts); // the cloth is cut from the body as built
     // What the hands wear: the picked glove, brass knuckles, claws or chain.
     this.gloves = []; this.gearMats = [];
     const icon = opts.gear || 'BoxingGlove';
@@ -341,11 +344,19 @@ export class Fighter {
   // The season's robe, for the lobby and the walk to the ring.
   setRobe(on) { if (this.person && this.opts.robe != null) this.person.robe(on); }
   dispose() {
+    if (this.person && this.person.dispose) this.person.dispose();
     this.mixer.stopAllAction(); this.root.removeFromParent(); for (const m of this.mats) m.dispose(); for (const m of this.gearMats) m.dispose(); }
 }
 
 export async function makeFighter(name, opts = {}) {
   const gear = [opts.gear, opts.gun].filter(Boolean).map((k) => loadGear(k));
+  if (isOriginal(name)) {
+    const [g, maps] = await Promise.all([loadGLB(BODY_URL(name)), loadMaps(name), ...gear]);
+    g.userData.person = name;
+    const f = new Fighter(g, { ...opts, maps, gloved: true });
+    if (opts.gun && opts.gunOn) f.holdGun(opts.gun);
+    return f;
+  }
   if (isPerson(name)) {
     const [g, pictures] = await Promise.all([loadGLB(BODY_URL(name)), loadPictures(name), ...gear]);
     g.userData.person = name;
@@ -408,7 +419,7 @@ export class Showcase {
     this.kept.set(key, f);
     f.setBase(opts.pose || 'Mx_Idle', 1); f.update(0);
     this.scene.add(f.root); f.root.visible = false; await renderer.compileAsync(f.root, this.camera, this.scene).catch(() => {});
-    for (const m of f.mats) for (const t of [m.map, m.normalMap]) if (t) renderer.initTexture(t);
+    for (const m of f.mats) for (const t of [m.map, m.normalMap]) if (t && !t.isRenderTargetTexture) renderer.initTexture(t);
     f.root.visible = true; if (f !== this.fighter) f.root.removeFromParent();
   }
   stand(made, list) {
