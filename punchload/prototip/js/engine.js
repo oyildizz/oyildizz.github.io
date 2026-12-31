@@ -182,10 +182,24 @@ function sourceOf(body) {
   }));
   return sources.get(body);
 }
+// A picture the game no longer shows is freed a little later: whoever wears it may still be on its way out.
+function trimPainted() {
+  if (painted.size <= 12) return;
+  const [k, t] = painted.entries().next().value; painted.delete(k);
+  t.then((x) => { x.userData.old = true; if (!x.userData.worn) x.dispose(); }).catch(() => {});
+}
+function pictureOf(data, n, to = n) {
+  const c = document.createElement('canvas'); c.width = c.height = n; c.getContext('2d').putImageData(data, 0, 0);
+  let out = c;
+  if (to !== n) { out = document.createElement('canvas'); out.width = out.height = to; out.getContext('2d').drawImage(c, 0, 0, to, to); }
+  const t = new THREE.CanvasTexture(out);
+  t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4;
+  return t;
+}
 export function paintBody(body, colors) {
   const key = body + JSON.stringify(colors);
   if (!painted.has(key)) {
-    if (painted.size > 6) { const [k, t] = painted.entries().next().value; painted.delete(k); t.then((x) => setTimeout(() => x.dispose(), 3000)); }
+    trimPainted();
     painted.set(key, sourceOf(body).then(([base, map]) => {
       const out = new ImageData(new Uint8ClampedArray(base.data), 1024, 1024), d = out.data, m = map.data;
       const pal = PARTS[body].map((p) => (colors[p] != null ? [colors[p] >> 16, (colors[p] >> 8) & 255, colors[p] & 255] : null));
@@ -195,12 +209,55 @@ export function paintBody(body, colors) {
         const q = (m[i + 1] / 252) * 1.7;
         d[i] = c[0] * q; d[i + 1] = c[1] * q; d[i + 2] = c[2] * q;
       }
-      const full = document.createElement('canvas'), half = document.createElement('canvas');
-      full.width = full.height = 1024; half.width = half.height = 512;
-      full.getContext('2d').putImageData(out, 0, 0); half.getContext('2d').drawImage(full, 0, 0, 512, 512);
-      const t = new THREE.CanvasTexture(half);
-      t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4;
-      return t;
+      return pictureOf(out, 1024, 512);
+    }));
+  }
+  return painted.get(key);
+}
+
+// ---------- boxing kit ----------
+// All bodies share one skeleton, so a head can sit on another body. A fighter in a boxing kit is the head of the picked
+// fighter on one of three clean bodies; the other three have a jacket or a belt modelled in and cannot show a bare chest.
+const KIT_BODY = { FighterA: 'FighterA', ChampionBerlin: 'FighterA', ChampionRio: 'FighterA', ChampionIstanbul: 'ChampionIstanbul', ChampionMarseille: 'ChampionIstanbul', FighterD: 'FighterD' };
+export const OWN_HAIR = { FighterA: 0x1A1412, FighterD: 0xC4281C, ChampionIstanbul: 0x33231B, ChampionBerlin: 0x9A6A44, ChampionRio: 0x1E1613, ChampionMarseille: 0x1C1512 };
+export const OWN_SKIN = { FighterA: 0xD8976E, FighterD: 0xF9CCB0, ChampionIstanbul: 0xE0BDA4, ChampionBerlin: 0xDBA385, ChampionRio: 0xB77E5C, ChampionMarseille: 0xF7A577 };
+export const kitBodies = (name) => [...new Set([name, KIT_BODY[name]])];
+const KIT_PARTS = ['skin', 'hair', 'top', 'trim', 'boot', 'white', 'lace', 'own', 'under', 'bottom', 'trim'];
+export const KIT_COLORS = { top: 0x1B1B20, bottom: 0xB3121C, trim: 0xE8E6EE, boot: 0x17171B, white: 0xE8E6EE, under: 0x101014 };
+const kitMaps = new Map();
+const pixels = async (url, n) => {
+  const key = url + n;
+  if (!kitMaps.has(key)) {
+    if (kitMaps.size > 8) kitMaps.delete(kitMaps.keys().next().value);
+    kitMaps.set(key, image(url).then((i) => {
+      const c = document.createElement('canvas'); c.width = c.height = n;
+      const g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingEnabled = !url.endsWith('.png'); g.drawImage(i, 0, 0, n, n);
+      return g.getImageData(0, 0, n, n).data;
+    }).catch((e) => { kitMaps.delete(key); throw e; }));
+  }
+  return kitMaps.get(key);
+};
+// `kit`: { top: 'bare' | 'vest', ink }; `picture`: the painted picture whose face the body wears, when it is not the body's own.
+function paintKit(name, kit, colors, picture, n) {
+  const body = KIT_BODY[name], key = 'kit' + name + JSON.stringify([kit, colors, picture, n]);
+  if (!painted.has(key)) {
+    trimPainted();
+    painted.set(key, Promise.all([pixels(body === name && picture ? picture : `./img/look/${body}.jpg`, n), pixels(`./img/look/${body}Kit.png`, n)]).then(([base, m]) => {
+      const out = new ImageData(new Uint8ClampedArray(base), n, n), d = out.data, all = { ...KIT_COLORS, ...colors };
+      if (all.skin == null) all.skin = OWN_SKIN[name];
+      const bt = all.boot; all.lace = (bt >> 16) + ((bt >> 8) & 255) + (bt & 255) > 520 ? 0x2A2A31 : 0xE8E6EE; // laces that show on the boot
+      const rgb = (c) => [c >> 16, (c >> 8) & 255, c & 255];
+      const pal = KIT_PARTS.map((p) => (all[p] != null ? rgb(all[p]) : null)), vest = kit.top === 'vest';
+      for (let i = 0; i < d.length; i += 4) {
+        let k = Math.round(m[i] / 20) - 1, q = (m[i + 1] / 252) * 1.7; const b = m[i + 2];
+        if (k < 0) continue;
+        if (vest && b > 40 && b < 200) { k = b > 120 ? 3 : 2; q = b > 120 ? 1 : 0.62 + 0.38 * q; }
+        else if (kit.ink && b > 200) q *= 0.2;
+        const c = pal[k];
+        if (!c) continue;
+        d[i] = c[0] * q; d[i + 1] = c[1] * q; d[i + 2] = c[2] * q;
+      }
+      return pictureOf(out, n);
     }));
   }
   return painted.get(key);
@@ -216,6 +273,13 @@ const PATTERN = {
     if (ax < 0.17) a = min(a, 1.485 - p.y);
     if (p.z > -0.01 && p.y > 1.0 && ax < 0.17) a = min(a, ax - (p.y - 1.04) * 0.2);
     return vec2(a, ax < 0.3 ? 0.022 - abs(p.y - 1.0) : -1.0);
+  }`,
+  shorts: `vec2 pattern(vec3 p) {
+    float ax = abs(p.x), slit = 0.012 + max(0.0, 0.66 - p.y) * 0.34;
+    float a = min(0.3 - ax, min(p.y - 0.53, 1.012 - p.y));
+    if (ax > 0.13) a = min(a, max(abs(p.z + 0.02) - slit, p.y - 0.655));
+    float side = ax > 0.12 ? 0.03 - abs(p.z + 0.02) : -1.0;
+    return vec2(a, max(p.y - 0.968, side));
   }`,
   band: 'vec2 pattern(vec3 p) { return vec2(min(0.3 - abs(p.x), 0.034 - abs(p.y - 0.985)), -1.0); }',
 };
@@ -233,7 +297,7 @@ function clothOf(body, kind) {
   const pos = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) {
     const y = P.getY(i), v = sum.get(ids[i]);
-    const off = kind === 'band' ? 0.01 : 0.02 + Math.max(0, 0.95 - y) * 0.1;
+    const off = kind === 'band' ? 0.012 : kind === 'shorts' ? 0.008 + Math.max(0, 0.97 - y) * 0.075 : 0.02 + Math.max(0, 0.95 - y) * 0.1;
     pos[i * 3] = P.getX(i) + v.x * off; pos[i * 3 + 1] = y + v.y * off * 0.5; pos[i * 3 + 2] = P.getZ(i) + v.z * off;
   }
   const g = new THREE.BufferGeometry();
@@ -243,12 +307,44 @@ function clothOf(body, kind) {
   cloths.set(key, g);
   return g;
 }
+const parts = new Map();
+// The triangles of a head, or of a body without its head. The blue of a body's
+// part map marks its head, so a jacket's collar stays behind and a long beard comes along.
+function partOf(src, map, high) {
+  const key = src.uuid + !!map;
+  if (parts.has(key)) return parts.get(key);
+  const P = src.attributes.position, ix = src.index, keep = [];
+  const U = src.attributes.uv, n = 1024;
+  const head = (t) => { let u = 0, v = 0; for (const i of t) { u += U.getX(i) / 3; v += U.getY(i) / 3; } return map[((Math.floor(v * n) & (n - 1)) * n + (Math.floor(u * n) & (n - 1))) * 4 + 2] > 128; };
+  const top = (i) => P.getY(i) > high(P.getZ(i)) && Math.abs(P.getX(i)) < 0.2;
+  for (let i = 0; i < ix.count; i += 3) {
+    const t = [ix.getX(i), ix.getX(i + 1), ix.getX(i + 2)];
+    if (map ? head(t) : !t.every(top)) keep.push(...t);
+  }
+  const g = new THREE.BufferGeometry();
+  for (const k of Object.keys(src.attributes)) g.setAttribute(k, src.attributes[k]);
+  g.setIndex(keep);
+  parts.set(key, g);
+  return g;
+}
+// From which height a head is taken, and how wide and deep it is there: a beard hangs low, a jacket's collar stands high.
+function skinOf(root) { let m = null; root.traverse((o) => { if (o.isSkinnedMesh && !m) m = o; }); return m; }
+
 export class Fighter {
-  constructor(gltf, opts = {}) {
+  // `head`: another body whose head this one wears (see KIT_BODY).
+  constructor(gltf, opts = {}, head = null) {
     this.opts = opts;
     this.root = new THREE.Group();
     this.body = SkeletonUtils.clone(gltf.scene);
     this.root.add(this.body);
+    this.headMesh = null;
+    if (head) {
+      const own = skinOf(this.body), from = skinOf(head.scene);
+      own.geometry = partOf(own.geometry, null, (z) => (z < 0 ? head.neck : 1.6));
+      const h = this.headMesh = new THREE.SkinnedMesh(partOf(from.geometry, head.map), from.material);
+      h.bind(own.skeleton, own.bindMatrix); h.position.copy(own.position); h.quaternion.copy(own.quaternion); h.scale.copy(own.scale);
+      own.parent.add(h);
+    }
     this.mats = [];
     const bodyTint = opts.tint;
     this.body.traverse((o) => {
@@ -263,6 +359,7 @@ export class Fighter {
         }
         m.emissive = new THREE.Color(0x000000);
         o.material = m; this.mats.push(m);
+        if (o === this.headMesh) this.headMat = m;
       }
     });
     this.bones = {}; this.tall = 1;
@@ -279,7 +376,7 @@ export class Fighter {
     }
     // Season set from the Arena Pass: a waistband on the trunks and a robe for the lobby and the ring entrance.
     this.robe = null; this.band = null; this.setMats = [];
-    if (opts.robe != null || opts.band != null) this.dress(opts);
+    if (opts.robe != null || opts.band != null || opts.shorts != null) this.dress(opts);
     this.mixer = new THREE.AnimationMixer(this.body);
     this.actions = {};
     this.base = null; this.shot = null; this.shotEnd = 0; this.time = 0;
@@ -425,7 +522,7 @@ export class Fighter {
     this.body.traverse((o) => { if (o.isSkinnedMesh && !skin) skin = o; });
     if (!skin) return;
     const add = (kind, color, trim) => {
-      const m = new THREE.MeshStandardMaterial({ color, roughness: 0.62, metalness: 0, side: THREE.DoubleSide, envMap: studio(), envMapIntensity: 0.25 });
+      const m = new THREE.MeshStandardMaterial({ color, roughness: 0.62, metalness: 0, side: THREE.DoubleSide, envMap: studio(), envMapIntensity: kind === 'shorts' ? 0.12 : 0.25 });
       const edge = { value: new THREE.Color(trim) };
       m.onBeforeCompile = (sh) => {
         sh.uniforms.edge = edge;
@@ -441,21 +538,39 @@ export class Fighter {
       return cloth;
     };
     const trim = opts.trim != null ? opts.trim : 0xE8B04B;
+    if (opts.shorts != null) this.shorts = add('shorts', opts.shorts, opts.stripe != null ? opts.stripe : 0xE8E6EE);
     if (opts.band != null) this.band = add('band', opts.band, trim);
     if (opts.robe != null) { this.robe = add('robe', opts.robe, trim); this.robe.visible = !!opts.robeOn; }
   }
+  wearPicture(m, t) { m.map = t; t.userData.worn = (t.userData.worn || 0) + 1; (this.worn = this.worn || []).push(t); }
   setRobe(on) { if (this.robe) this.robe.visible = on; }
-  dispose() { for (const m of this.setMats) m.dispose(); this.mixer.stopAllAction(); this.root.removeFromParent(); for (const m of this.mats) m.dispose(); for (const m of this.gearMats) m.dispose(); }
+  dispose() {
+    for (const t of this.worn || []) if (!--t.userData.worn && t.userData.old) t.dispose();
+    for (const m of this.setMats) m.dispose(); this.mixer.stopAllAction(); this.root.removeFromParent(); for (const m of this.mats) m.dispose(); for (const m of this.gearMats) m.dispose(); }
 }
 
 export async function makeFighter(name, opts = {}) {
+  const gear = [opts.gear, opts.gun].filter(Boolean).map((k) => loadGear(k));
+  if (opts.kit && KIT_BODY[name]) {
+    const body = KIT_BODY[name], other = body !== name, c = { ...opts.kit.colors }, own = {};
+    for (const p of ['skin', 'hair']) if (c[p] != null && !opts.picture) own[p] = c[p];
+    const [g, h, map, below, above] = await Promise.all([loadGLB(BODY_URL(body)), other ? loadGLB(BODY_URL(name)) : null, other ? sourceOf(name) : null,
+      paintKit(name, { top: opts.kit.top, ink: !!opts.kit.ink }, c, opts.picture, opts.picture ? 512 : 1024).catch(() => null),
+      !other ? null : opts.picture ? loadPicture(opts.picture).catch(() => null) : Object.keys(own).length ? paintBody(name, own).catch(() => null) : null, ...gear]);
+    const kit = { ...KIT_COLORS, ...c };
+    const f = new Fighter(g, { ...opts, tint: null, shorts: body === 'ChampionIstanbul' ? null : kit.bottom, stripe: kit.trim }, other ? { scene: h.scene, map: map[1].data, neck: name === 'ChampionMarseille' ? 1.67 : 1.62 } : null);
+    for (const m of f.mats) {
+      if (m === f.headMat) { if (above) f.wearPicture(m, above); } else { if (below) f.wearPicture(m, below); m.normalMap = null; } // the muscles are painted; the folds of the old clothes go
+    }
+    if (opts.gun && opts.gunOn) f.holdGun(opts.gun);
+    return f;
+  }
   // A picture that fails to load leaves the body's own colours.
-  const [g, picture] = await Promise.all([loadGLB(BODY_URL(name)), opts.paint ? paintBody(name, opts.paint).catch(() => null) : opts.picture ? loadPicture(opts.picture).catch(() => null) : null,
-    ...[opts.gear, opts.gun].filter(Boolean).map((k) => loadGear(k))]);
+  const [g, picture] = await Promise.all([loadGLB(BODY_URL(name)), opts.paint ? paintBody(name, opts.paint).catch(() => null) : opts.picture ? loadPicture(opts.picture).catch(() => null) : null, ...gear]);
   const isMannequin = name === 'Mannequin';
   const f = new Fighter(g, { ...opts, tint: isMannequin ? (opts.tint != null ? opts.tint : 0xBFC1C8) : null, gloved: !isMannequin });
   if (opts.gun && opts.gunOn) f.holdGun(opts.gun);
-  if (picture) for (const m of f.mats) if (m.map) m.map = picture;
+  if (picture) for (const m of f.mats) if (m.map) f.wearPicture(m, picture);
   return f;
 }
 
@@ -465,7 +580,8 @@ export class Showcase {
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(40, aspect(), 0.1, 50);
     const s = this.scene;
-    s.add(new THREE.HemisphereLight(0xdfe3ff, 0x1a0a0a, 0.55));
+    s.add(new THREE.HemisphereLight(0xe6e9ff, 0x2a1212, 0.8));
+    const front = new THREE.DirectionalLight(0xfff0e0, 0.95); front.position.set(0.9, 2.4, -3.2); s.add(front);
     const key = new THREE.SpotLight(0xffffff, 60, 14, Math.PI / 5, 0.6, 1.6);
     key.position.set(1.8, 4.5, -3.2); key.target.position.set(0, 1, 0); key.castShadow = true;
     key.shadow.mapSize.set(1024, 1024); key.shadow.bias = -0.0004;
@@ -475,7 +591,7 @@ export class Showcase {
     const fill = new THREE.DirectionalLight(0x8fa0ff, 0.35); fill.position.set(-2, 1.5, -4); s.add(fill);
     const ground = new THREE.Mesh(new THREE.CircleGeometry(3, 40), new THREE.ShadowMaterial({ opacity: 0.55 }));
     ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; s.add(ground);
-    this.fighter = null; this.group = []; this.frame = 'lobby'; this.camPos = new THREE.Vector3(); this.look = new THREE.Vector3();
+    this.fighter = null; this.group = []; this.frame = 'lobby'; this.camPos = new THREE.Vector3(); this.look = new THREE.Vector3(); this.toPos = new THREE.Vector3(); this.toLook = new THREE.Vector3();
     this.t = 0;
   }
   async setFighter(name, opts) { return this.setGroup([{ name, opts }]); }
@@ -491,12 +607,13 @@ export class Showcase {
       f.root.position.set(side * 0.5, 0, side ? 0.9 : 0);
       this.scene.add(f.root);
       f.face(Math.PI - side * 0.22, true);
-      f.setBase('Mx_Idle', 1); f.update(i * 0.7);
+      f.setBase(list[i].opts && list[i].opts.pose || 'Mx_Idle', 1); f.update(i * 0.7);
     });
     return this.fighter;
   }
   // `at`: where the fighter stands across the picture (0 left, 1 right), whatever the screen's shape.
-  framing(kind, at = null) {
+  // `glide`: the camera moves there instead of jumping.
+  framing(kind, at = null, glide = false) {
     this.frame = kind;
     // World x is mirrored (screen right is -x when looking down +z), so a look point at -x puts the fighter on the left.
     const F = {
@@ -505,12 +622,16 @@ export class Showcase {
       brief: { pos: [0, 1.22, -3.15], look: [0, 1.06, 0] },
       crowd: { pos: [0, 1.32, -3.9], look: [0, 1.04, 0] },
       look: { pos: [-0.98, 1.3, -3.05], look: [-0.98, 1.1, 0] },
+      full: { pos: [0, 0.95, -3.3], look: [0, 0.79, 0] },
+      torso: { pos: [0, 1.3, -2.2], look: [0, 1.16, 0] },
+      head: { pos: [0, 1.6, -1.15], look: [0, 1.53, 0] },
       center: { pos: [0, 1.3, -3.4], look: [0, 1.05, 0] },
       pass: { pos: [-1.77, 1.5, -3.3], look: [-1.77, 1.4, 0] },
       right: { pos: [0.9, 1.3, -2.9], look: [0.9, 1.15, 0] },
     }[kind] || { pos: [-0.95, 1.32, -2.85], look: [-0.95, 1.22, 0] };
-    this.camPos.fromArray(F.pos); this.look.fromArray(F.look);
-    if (at != null) this.camPos.x = this.look.x = (at - 0.5) * 2 * Math.tan(Math.PI / 9) * aspect() * -F.pos[2];
+    const P = this.toPos.fromArray(F.pos), L = this.toLook.fromArray(F.look);
+    if (at != null) P.x = L.x = (at - 0.5) * 2 * Math.tan(Math.PI / 9) * aspect() * -F.pos[2];
+    if (!glide) { this.camPos.copy(P); this.look.copy(L); }
   }
   activate() {
     view.scene = this.scene; view.camera = this.camera; view.visible = true;
@@ -520,6 +641,7 @@ export class Showcase {
   }
   update(dt) {
     this.t += dt;
+    const k = 1 - Math.exp(-dt * 7); this.camPos.lerp(this.toPos, k); this.look.lerp(this.toLook, k);
     const sway = Math.sin(this.t * 0.4) * 0.06;
     this.camera.position.set(this.camPos.x + sway, this.camPos.y, this.camPos.z);
     this.camera.lookAt(this.look);

@@ -1,13 +1,15 @@
 // The fight: duel, crowd waves and the prologue final. Logic coordinates: lx = screen right, lz = into the screen.
 // World coordinates mirror x (the camera looks down +z, so screen right is -x).
-import { THREE, Ring, FaceOff, facePicture, drawHidden, makeFighter, preloadBody, loadPicture, slowMo, view } from './engine.js';
-import { TUNE, punchPower, playerHealth, rivalHealth, CARDS, T, levelInfo, GLOVES, WEAPONS, passLook, RIVAL_BODY, crowdLooks, lookPicture, rivalType, typeLook } from './data.js';
+import { THREE, Ring, FaceOff, facePicture, drawHidden, makeFighter, kitBodies, preloadBody, loadPicture, slowMo, view } from './engine.js';
+import { TUNE, punchPower, playerHealth, rivalHealth, CARDS, T, levelInfo, GLOVES, WEAPONS, passLook, RIVAL_BODY, crowdLooks, lookPicture, rivalLook, playerLook } from './data.js';
 import { sfx } from './sfx.js';
 
 const R = TUNE.rival;
 const rand = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const wx = (lx) => -lx;
+
+const makeRival = (id, model, glove) => { const r = rivalLook(id, model); return makeFighter(r.name, { ...r.opts, glove }); };
 
 const FACE_TIME = 2.3; // seconds of the face-off picture
 let faceOff = null;
@@ -57,7 +59,7 @@ export class Fight {
     this.glove = glove; this.weapon = weapon;
     const model = pro ? 'FighterA' : s.model || 'FighterA';
     const look = pro ? null : passLook(s);
-    const p = await makeFighter(model, { ...typeLook('boxer'), paint: pro ? null : s.paint, glove: look ? look.glove : null, gearTint: !!look, gear: glove.icon, gun: weapon.icon, gunOn: false, robe: look && look.robe, trim: look && look.trim, band: look && look.band, robeOn: false });
+    const p = await makeFighter(model, { ...playerLook(pro ? null : s), glove: look ? look.glove : null, gearTint: !!look, gear: glove.icon, gun: weapon.icon, gunOn: false, robe: look && look.robe, trim: look && look.trim, band: look && look.band, robeOn: false });
     const st = pro ? { stamina: 4, speed: 4, power: 4, agility: 4, accuracy: 4 } : s.stats;
     this.player = this.makeActor(p, {
       side: 'player', hp: playerHealth(st.stamina) + (pro ? 78 : 0),
@@ -85,7 +87,7 @@ export class Fight {
       // Everyone who will step in is loaded now, so nobody arrives late in a wave.
       const crowd = crowdLooks(I.city || 0);
       const who = [...crowd.normal, ...crowd.fast, ...crowd.armored, ...(I.bossLook ? [I.bossLook] : [])];
-      await Promise.all(who.flatMap((id) => [preloadBody(RIVAL_BODY[id]), loadPicture(lookPicture(id)).catch(() => null)]));
+      await Promise.all(who.flatMap((id) => [...kitBodies(RIVAL_BODY[id]).map(preloadBody), loadPicture(lookPicture(id)).catch(() => null)]));
       this.queueWave(0);
     } else {
       await this.spawnRival();
@@ -94,7 +96,7 @@ export class Fight {
     let foes = this.rival ? [this.rival.f] : [];
     if (I.type === 'crowd') {
       const c = crowdLooks(I.city || 0);
-      foes = await Promise.all([c.normal[0], c.fast[0], c.armored[0]].map((id) => makeFighter(RIVAL_BODY[id], { ...typeLook(rivalType(id)), picture: lookPicture(id), glove: 0x1C1B22 })));
+      foes = await Promise.all([c.normal[0], c.fast[0], c.armored[0]].map((id) => makeRival(id, null, 0x1C1B22)));
       foes.forEach((f, i) => { f.setBase('Guard', 1); f.update(i * 0.8); });
     }
     if (this.gone) { foes.forEach((f) => f.dispose()); this.dispose(); return; }
@@ -125,7 +127,7 @@ export class Fight {
 
   async spawnRival() {
     const I = this.info;
-    const f = await makeFighter(I.rivalModel, { ...typeLook(rivalType(I.rivalLook, I.rivalModel)), picture: I.rivalLook && lookPicture(I.rivalLook), glove: 0x1C1B22 });
+    const f = await makeRival(I.rivalLook, I.rivalModel, 0x1C1B22);
     const boss = I.type === 'champion', mini = I.type === 'mini_boss';
     const hp = rivalHealth(I, this.save);
     const a = this.makeActor(f, { side: 'rival', hp, speed: R.speed * (boss ? 1.12 : mini ? 1.06 : 1), power: I.diff * (boss ? 1.25 : mini ? 1.12 : 1), kind: boss ? 'boss' : mini ? 'mini' : 'normal' });
@@ -152,7 +154,7 @@ export class Fight {
     const isBoss = kind === 'boss';
     const looks = isBoss ? [I.bossLook] : crowdLooks(I.city || 0)[kind];
     const look = looks[this.spawned++ % looks.length];
-    const f = await makeFighter(RIVAL_BODY[look], { ...typeLook(rivalType(look)), picture: lookPicture(look), glove: isBoss ? 0x8E1418 : 0x1C1B22 });
+    const f = await makeRival(look, null, isBoss ? 0x8E1418 : 0x1C1B22);
     const base = (I.prologue ? 66 : I.hp) * I.diff;
     const hp = Math.round(isBoss ? I.bossHp : kind === 'armored' ? base * 1.8 : kind === 'fast' ? base * 0.8 : base);
     const a = this.makeActor(f, { side: 'rival', hp, kind, speed: R.speed * (kind === 'fast' ? 1.45 : kind === 'armored' ? 0.8 : 0.95) * (isBoss ? 1.2 : 1), power: I.diff * (kind === 'armored' ? 1.2 : 0.8) * (isBoss ? 1.6 : 1) });

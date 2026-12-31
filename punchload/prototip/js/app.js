@@ -1,9 +1,9 @@
 // Punchload web prototype: screens, save and flow. All visible text comes from strings.json.
 import {
   T, loadStrings, levelInfo, rivalHealth, LEAGUE_COUNT, LEVELS_PER_LEAGUE, MODELS, LOOK_COLORS, GLOVES, WEAPONS, SKILLS, STORE,
-  TUNE, PASS_TIERS, PASS_POINTS_PER_TIER, passReward, passLook, outfitColors, seasonSet, isCosmetic, OUTFIT_TIERS, SEASON_MAIN, HIT_TINTS, ALBUM_KEYS, MOODS, MOOD_GOLD, MOOD_GEMS, SURPRISE_GEMS, GYM_STATS, DAILY, CARDS, crowdLooks, RIVAL_BODY, lookPicture, typeLook, rivalType,
+  TUNE, PASS_TIERS, PASS_POINTS_PER_TIER, passReward, passLook, outfitColors, seasonSet, isCosmetic, OUTFIT_TIERS, SEASON_MAIN, HIT_TINTS, ALBUM_KEYS, MOODS, MOOD_GOLD, MOOD_GEMS, SURPRISE_GEMS, GYM_STATS, DAILY, CARDS, crowdLooks, rivalLook, playerLook, OUTFITS, PLAYER_BUILDS, START_KIT,
 } from './data.js';
-import { THREE, startLoop, facePicture, loadCore, manager, Showcase, partsOf, view, renderer, preloadBody, loadRingAssets } from './engine.js';
+import { THREE, startLoop, facePicture, loadCore, manager, Showcase, partsOf, kitBodies, KIT_COLORS, OWN_SKIN, OWN_HAIR, view, renderer, preloadBody, loadRingAssets } from './engine.js';
 import { Fight, warmUp } from './fight.js';
 import { sfx, unlockAudio, setSound, setMusic, playMusic, fetchSounds, soundState } from './sfx.js';
 import * as story from './story.js';
@@ -55,7 +55,7 @@ const store = {
 const today = () => new Date().toISOString().slice(0, 10);
 function fresh() {
   return {
-    v: 2, prologueDone: false, charDone: false, model: 'FighterA', paint: null, nick: '',
+    v: 2, prologueDone: false, charDone: false, model: 'FighterA', paint: null, kit: { ...START_KIT }, nick: '',
     level: 1, maxLevel: 1, story: 0, stars: {}, attempts: {},
     gold: 300, gems: 50, energy: 5, energyMax: 5, energyAt: Date.now(), gunCharges: 3,
     xp: 0, plevel: 1,
@@ -211,7 +211,7 @@ function modal(html, onMount) {
 function backdrop(kind = 'lobby') {
   if (kind === 'none') { bg.innerHTML = ''; return; }
   if (kind === 'plain') { bg.innerHTML = '<div class="bd-plain"></div>'; return; }
-  if (kind === 'look') { bg.innerHTML = '<div class="bd-look"></div>'; return; }
+  if (kind === 'look') { bg.innerHTML = '<div class="bd-look"></div><div class="bd-name" id="bigname"></div>'; return; }
   if (kind === 'arena') { bg.innerHTML = '<div class="bd-arena"></div>'; return; }
   if (kind.startsWith('city')) { bg.innerHTML = `<div class="bd-city" style="background-image:url(${art('c' + kind.slice(4))})"></div><div class="bd-shade"></div>`; return; }
   bg.innerHTML = '<div class="bd-hall"></div>'; // the ring itself, seen from where the fighter stands
@@ -227,35 +227,45 @@ async function showFoes(L) {
   if (key !== showKey) {
     showKey = key;
     const c = crowdLooks(L.city), who = L.type === 'crowd' ? [c.normal[0], c.fast[L.n % 3], c.armored[0]] : [L.rivalLook];
-    await show.setGroup(who.map((id) => ({ name: id ? RIVAL_BODY[id] : L.rivalModel, opts: { ...typeLook(rivalType(id, L.rivalModel)), picture: id && lookPicture(id), glove: 0x1C1B22 } })));
+    await show.setGroup(who.map((id) => { const r = rivalLook(id, L.rivalModel); r.opts.glove = 0x1C1B22; return r; }));
   }
   if (current !== 'brief') return;
   // the middle of the room the two columns leave
   const left = S.sl + 24 + 280, right = S.W - S.sr - 24 - 236;
   show.framing(L.type === 'crowd' ? 'crowd' : 'brief', (left + right) / 2 / S.W); show.activate();
 }
-async function showFighter(frame = 'lobby', tryVariant = -1) {
+// In the menus the player stands tall with the fists down, so the face and the body can be seen.
+const HERO = { pose: 'Idle_Loop', stance: null };
+async function showFighter(frame = 'lobby', tryVariant = -1, at = null) {
   const screen = current;
   const look = passLook(save, tryVariant);
-  const key = save.model + '|' + JSON.stringify(save.paint) + '|' + save.glove + '|' + JSON.stringify(look);
+  const key = save.model + '|' + JSON.stringify([save.paint, save.kit]) + '|' + save.glove + '|' + JSON.stringify(look);
   if (key !== showKey) {
     showKey = key;
     const glove = GLOVES.find((g) => g.id === save.glove) || GLOVES[0];
-    await show.setFighter(save.model, { ...typeLook('boxer'), paint: save.paint, glove: look ? look.glove : null, gearTint: !!look, gear: glove.icon,
-      robe: look && look.robe, trim: look && look.trim, band: look && look.band, robeOn: true });
-  } else if (show.fighter) { show.fighter.release(0.2); show.fighter.setBase('Mx_Idle'); }
+    await show.setFighter(save.model, { ...playerLook(save), glove: look ? look.glove : null, gearTint: !!look, gear: glove.icon,
+      robe: look && look.robe, trim: look && look.trim, band: look && look.band, robeOn: true, ...HERO });
+  } else if (show.fighter) { show.fighter.release(0.2); show.fighter.setBase(HERO.pose); }
   if (current !== screen) return; // the player went on while the fighter was loading
-  show.framing(frame);
+  show.framing(frame, at);
   show.activate();
+}
+
+// A finger turns the fighter around. Returns { set(yaw) } to turn it from code.
+function turnable(el, down) {
+  let from = null, yaw = Math.PI + 0.3;
+  el.addEventListener('pointerdown', (e) => { from = [pointer(e)[0], yaw]; if (down) down(); try { el.setPointerCapture(e.pointerId); } catch (x) {} });
+  el.addEventListener('pointermove', (e) => { if (!from || !show.fighter) return; yaw = from[1] + (pointer(e)[0] - from[0]) * 0.012; show.fighter.face(yaw, true); });
+  for (const n of ['pointerup', 'pointercancel']) el.addEventListener(n, () => { from = null; });
+  return { set(to = yaw) { yaw = to; if (show.fighter) show.fighter.face(yaw, true); } };
 }
 
 // ---------- top bar ----------
 function topbar() {
   tickEnergy();
-  const initials = (save.nick || 'P L').split(' ').map((w) => w[0] || '').join('').slice(0, 2).toUpperCase();
   return `
   <div class="abs row gap12 pressable" id="prof" style="top:16px;left:24px">
-    <div class="lbl" style="width:38px;height:38px;background:var(--surface);border:1px solid var(--line);border-radius:2px;display:flex;align-items:center;justify-content:center;letter-spacing:.5px">${esc(initials)}</div>
+    <div class="topface"><img src="./img/hero/${save.model}.webp" alt=""></div>
     <div><div class="body b6">${esc(save.nick)}</div>
       <div class="row gap8" style="margin-top:3px"><span class="small">Sv ${save.plevel}</span><div class="bar" style="width:84px"><i style="width:${Math.round((save.xp / xpNeed()) * 100)}%"></i></div></div></div>
   </div>
@@ -352,11 +362,11 @@ screens.boot = async () => {
   step.textContent = T('boot.step.world');
   fetchSounds();
   await loadCore();
-  await Promise.all([preloadBody(save.model), preloadBody('FighterA'), loadRingAssets(), preloadBody('Referee'), preloadBody('Coach')]);
+  await Promise.all([...kitBodies(save.model).map(preloadBody), preloadBody('FighterA'), loadRingAssets(), preloadBody('Referee'), preloadBody('Coach')]);
   await picture('./img/arena.jpg');
   // A phone that can't prepare ahead just does it when the fight opens.
   const worn = GLOVES.find((g) => g.id === save.glove) || GLOVES[0];
-  await warmUp(save.model, { paint: save.paint, gear: worn.icon }, [[show.scene, show.camera]]).catch((e) => console.warn(e));
+  await warmUp(save.model, { ...playerLook(save), gear: worn.icon }, [[show.scene, show.camera]]).catch((e) => console.warn(e));
   loaded = 1;
   await sleep(Math.max(0, BOOT_TIME - (performance.now() - since)));
   clearInterval(tick); manager.onProgress = undefined;
@@ -397,54 +407,81 @@ function nickCheck(s) {
 }
 screens.character = async ({ first } = {}) => {
   backdrop('look');
+  const AT = (S.sl + 104 + S.W - S.sr - 24 - 372) / 2 / S.W; // the middle of the room between the rail and the panel
   const any = (a) => a[Math.floor(Math.random() * a.length)];
-  const draft = { model: save.model, paint: { ...(save.paint || {}) }, nick: save.nick || any(NICKS) };
-  let tab = 'model';
-  const PARTS = ['skin', 'hair', 'top', 'bottom', 'trim'];
-  const has = (p) => partsOf(draft.model).includes(p);
+  const draft = { model: save.model, paint: { ...(save.paint || {}) }, kit: { ...START_KIT, ...(save.kit || {}) }, nick: save.nick || any(NICKS) };
+  const woman = () => draft.model === 'FighterD';
+  const STEPS = [['fighter', 'glove'], ['body', 'dumbbell'], ['head', 'spark'], ['outfit', 'robe']];
+  const VIEW = { fighter: 'full', body: 'full', head: 'head', outfit: 'full' };
+  let step = first ? 'fighter' : save.lookStep || 'fighter';
   mount(`${first ? `<div class="abs h2 lk-title">${T('character.title')}</div>` : header(T('character.title'))}
     <div class="abs lk-turn" id="turn"></div>
-    <div class="abs lk-name"><div class="lbl muted">${T('character.nickname.label')}</div>
-      <div class="row gap6" style="margin-top:6px"><input class="name" id="nick" maxlength="14" value="${esc(draft.nick)}" placeholder="${T('character.nickname.placeholder')}" autocomplete="off" autocorrect="off" spellcheck="false">
-      <button class="btn ghost sm" id="suggest"><span class="num">${T('character.button.suggest')}</span></button></div>
-      <div class="small" id="nmsg">${T('character.nickname.ok')}</div></div>
-    <div class="abs lk-panel"><div class="lk-tabs"><button data-tab="model"><span class="lbl">${T('character.part.model')}</span></button><button data-tab="colors"><span class="lbl">${T('character.tab.colors')}</span></button></div>
-      <div id="lk"></div>
+    <div class="abs lk-rail">${STEPS.map(([id, icon]) => `<button data-step="${id}">${ic(icon, 'l')}<span class="rail-lbl">${T('character.step.' + id)}</span></button>`).join('')}</div>
+    <div class="abs lk-name"><div class="lk-plate"><div class="grow"><div class="small">${T('character.nickname.label')}</div><input id="nick" maxlength="14" value="${esc(draft.nick)}" placeholder="${T('character.nickname.placeholder')}" autocomplete="off" autocorrect="off" spellcheck="false"></div>
+      <button class="lk-dice" id="suggest"><span class="num">${T('character.button.suggest')}</span></button></div><div class="small red" id="nmsg"></div></div>
+    <div class="abs lk-panel"><div id="lk"></div>
       <div class="row gap8 lk-foot"><button class="btn ghost" id="random"><span class="num">${T('character.button.random')}</span></button><button class="btn grow" id="ok"><span class="num">${T(first ? 'character.button.continue' : 'character.button.save')}</span><span class="num">\u203a</span></button></div></div>`);
-  const paint = () => (Object.keys(draft.paint).length ? draft.paint : null);
+  const paint = () => (Object.keys(draft.paint).length ? { ...draft.paint } : null);
+  const boxer = () => draft.kit.top !== 'own';
+  const swatches = (p, name) => {
+    const kitOwn = p !== 'skin' && p !== 'hair' && boxer(), now = draft.paint[p] == null ? null : draft.paint[p];
+    // In a boxing kit the first swatch is the kit's own colour; on the drawn clothes and on skin and hair it means "as drawn".
+    const list = kitOwn ? [KIT_COLORS[p], ...LOOK_COLORS[p].filter((c) => c !== KIT_COLORS[p])] : [null, ...LOOK_COLORS[p]];
+    return `<div class="lk-row"><span class="lbl">${name}</span><div class="lk-sws">${list.map((c, i) => `<button class="lk-sw ${now === c || (kitOwn && now === null && i === 0) ? 'on' : ''} ${c == null && p !== 'skin' && p !== 'hair' ? 'own' : ''}" data-p="${p}" data-c="${c == null ? '' : c}" ${c == null ? (p === 'skin' || p === 'hair' ? `style="--c:${hex((p === 'skin' ? OWN_SKIN : OWN_HAIR)[draft.model])}"` : '') : `style="--c:${hex(c)}"`}></button>`).join('')}</div></div>`;
+  };
+  const wears = () => OUTFITS.filter((o) => !(woman() && o === 'vest'));
+  const PAGE = {
+    fighter: () => `<div class="lk-grid">${MODELS.map((m) => `<button class="lk-face ${draft.model === m.id ? 'on' : ''}" data-model="${m.id}"><img src="./img/hero/${m.id}.webp" alt=""><span class="num">${T('character.name.' + m.id)}</span></button>`).join('')}</div>`,
+    body: () => `<div class="lbl muted">${T('character.build.title')}</div>
+      <div class="lk-builds">${PLAYER_BUILDS.map((b) => `<button class="lk-build ${draft.kit.build === b ? 'on' : ''}" data-build="${b}"><img src="./img/hero/build-${b}.webp" alt=""><span class="rail-lbl">${T('character.build.' + b)}</span></button>`).join('')}</div>
+      <div class="small">${T('character.build.note')}</div>
+      ${boxer() ? `<div class="row lk-ink"><span class="lbl muted grow">${T('character.ink.title')}</span>${[false, true].map((v) => `<button class="lk-chip ${!!draft.kit.ink === v ? 'on' : ''}" data-ink="${v ? 1 : ''}"><span class="num">${T('character.ink.' + (v ? 'on' : 'off'))}</span></button>`).join('')}</div>` : ''}`,
+    head: () => `<div class="lk-rows big">${swatches('skin', T('character.color.skin'))}${swatches('hair', T('character.color.hair'))}</div>`,
+    outfit: () => `<div class="lk-wears">${wears().map((o) => `<button class="lk-wear ${draft.kit.top === o ? 'on' : ''}" data-wear="${o}"><img src="./img/hero/${draft.model}-${o}.webp" alt=""><span class="num">${T('character.wear.' + o)}</span></button>`).join('')}</div>
+      <div class="lk-rows">${(boxer() ? [['bottom', 'shorts'], ['trim', 'trim'], ['boot', 'boot'], ...(draft.kit.top === 'vest' || woman() ? [['top', woman() ? 'top' : 'vest']] : [])] : ['top', 'bottom', 'trim'].filter((p) => partsOf(draft.model).includes(p)).map((p) => [p, p])).map(([p, n]) => swatches(p, T('character.color.' + n))).join('')}</div>`,
+  };
   const body = () => {
-    ui.querySelectorAll('[data-tab]').forEach((el) => el.classList.toggle('on', el.dataset.tab === tab));
-    $('#lk').innerHTML = tab === 'model'
-      ? `<div class="lk-grid">${MODELS.map((m) => `<button class="lk-face ${draft.model === m.id ? 'on' : ''}" data-model="${m.id}"><img src="./img/rivals/face/${m.face}.webp" alt=""></button>`).join('')}</div>`
-      : `<div class="lk-rows">${PARTS.filter(has).map((p) => `<div class="lk-row"><span class="lbl">${T('character.color.' + p)}</span>${[null, ...LOOK_COLORS[p]].map((c) => `<button class="lk-sw ${(draft.paint[p] == null ? null : draft.paint[p]) === c ? 'on' : ''} ${c == null ? 'own' : ''}" data-p="${p}" data-c="${c == null ? '' : c}" ${c == null ? '' : `style="background:${hex(c)}"`}></button>`).join('')}</div>`).join('')}</div>`;
-    on('[data-model]', 'click', (e, el) => { draft.model = el.dataset.model; body(); preview(); }, $('#lk'));
-    on('[data-p]', 'click', (e, el) => { if (el.dataset.c === '') delete draft.paint[el.dataset.p]; else draft.paint[el.dataset.p] = +el.dataset.c; body(); preview(); }, $('#lk'));
+    ui.querySelectorAll('[data-step]').forEach((el) => el.classList.toggle('on', el.dataset.step === step));
+    const box = $('#lk');
+    box.className = 'pg-' + step; box.innerHTML = PAGE[step]();
+    const big = $('#bigname', bg); if (big) { big.style.left = (AT * 100) + '%'; big.innerHTML = T('character.name.' + draft.model).split(' ').map((w) => `<span>${w}</span>`).join(''); }
+    const pick = (sel, fn) => on(sel, 'click', (e, el) => { fn(el); body(); preview(); }, box);
+    pick('[data-model]', (el) => { draft.model = el.dataset.model; if (woman() && draft.kit.top === 'vest') draft.kit.top = 'bare'; });
+    pick('[data-build]', (el) => { draft.kit.build = el.dataset.build; });
+    pick('[data-ink]', (el) => { draft.kit.ink = !!el.dataset.ink; });
+    pick('[data-wear]', (el) => { draft.kit.top = el.dataset.wear; });
+    pick('[data-p]', (el) => { if (el.dataset.c === '') delete draft.paint[el.dataset.p]; else draft.paint[el.dataset.p] = +el.dataset.c; });
   };
   const nick = $('#nick'), msg = $('#nmsg');
-  nick.addEventListener('input', () => { draft.nick = nick.value; const e = nickCheck(nick.value); msg.textContent = e || T('character.nickname.ok'); msg.className = 'small ' + (e ? 'red' : ''); });
+  nick.addEventListener('input', () => { draft.nick = nick.value; msg.textContent = nickCheck(nick.value); });
   nick.addEventListener('keydown', (e) => { if (e.key === 'Enter') nick.blur(); });
-  on('[data-tab]', 'click', (e, el) => { tab = el.dataset.tab; body(); });
+  on('[data-step]', 'click', (e, el) => { step = el.dataset.step; if (step === 'head') view3.set(Math.PI); body(); show.framing(VIEW[step], AT, true); });
   on('#suggest', 'click', () => { nick.value = any(NICKS.filter((n) => n !== draft.nick)); nick.dispatchEvent(new Event('input')); });
-  on('#random', 'click', () => { draft.paint = {}; for (const p of PARTS) if (has(p)) draft.paint[p] = any(LOOK_COLORS[p]); tab = 'colors'; body(); preview(); });
+  // A new look for the picked fighter: only what this page shows changes.
+  on('#random', 'click', () => {
+    const roll = (ps) => { for (const p of ps) draft.paint[p] = any(LOOK_COLORS[p]); };
+    if (step === 'fighter') { draft.model = any(MODELS.filter((m) => m.id !== draft.model)).id; if (woman() && draft.kit.top === 'vest') draft.kit.top = 'bare'; }
+    else if (step === 'body') { draft.kit.build = any(PLAYER_BUILDS.filter((b) => b !== draft.kit.build)); draft.kit.ink = Math.random() < 0.5; }
+    else if (step === 'head') roll(['skin', 'hair']);
+    else { roll(['top', 'bottom', 'boot']); draft.paint.trim = any(LOOK_COLORS.trim.filter((c) => c !== draft.paint.bottom)); }
+    body(); preview();
+  });
   on('#back', 'click', () => go('profile'));
   on('#ok', 'click', () => {
     const e = nickCheck(draft.nick);
-    if (e) { msg.textContent = e; msg.className = 'small red'; return; }
-    save.model = draft.model; save.paint = paint(); save.nick = draft.nick.trim(); save.charDone = true; persist();
-    go('lobby');
+    if (e) { msg.textContent = e; return; }
+    save.model = draft.model; save.paint = paint(); save.kit = { ...draft.kit }; save.nick = draft.nick.trim(); save.charDone = true; persist();
+    go(first ? 'lobby' : 'profile');
   });
-  // A finger turns the fighter around.
-  let from = null, yaw = Math.PI;
-  const turn = $('#turn');
-  turn.addEventListener('pointerdown', (e) => { from = [pointer(e)[0], yaw]; nick.blur(); try { turn.setPointerCapture(e.pointerId); } catch (x) {} });
-  turn.addEventListener('pointermove', (e) => { if (!from || !show.fighter) return; yaw = from[1] + (pointer(e)[0] - from[0]) * 0.012; show.fighter.face(yaw, true); });
-  for (const n of ['pointerup', 'pointercancel']) turn.addEventListener(n, () => { from = null; });
+  const view3 = turnable($('#turn'), () => nick.blur());
+  let shown = false;
   const preview = async () => {
     const glove = GLOVES.find((g) => g.id === save.glove) || GLOVES[0];
     showKey = '';
-    await show.setFighter(draft.model, { ...typeLook('boxer'), paint: paint(), gear: glove.icon });
+    await show.setFighter(draft.model, { ...playerLook({ paint: paint(), kit: draft.kit }), gear: glove.icon, ...HERO });
     if (current !== 'character') return;
-    show.fighter.face(yaw, true); show.framing('look'); show.activate();
+    view3.set();
+    if (!shown) { shown = true; show.framing(VIEW[step], AT); show.activate(); }
   };
   body(); await preview();
 };
@@ -1550,7 +1587,7 @@ let gymRoom = null;
 async function enterRoom(gym) {
   if (!gymRoom) gymRoom = new GymRoom();
   const glove = GLOVES.find((g) => g.id === save.glove) || GLOVES[0];
-  await gymRoom.open(gym, save.model, { ...typeLook('boxer'), paint: save.paint, gear: glove.icon, ...(passLook(save) ? { glove: passLook(save).glove, gearTint: true } : {}) });
+  await gymRoom.open(gym, save.model, { ...playerLook(save), gear: glove.icon, ...(passLook(save) ? { glove: passLook(save).glove, gearTint: true } : {}) });
   return gymRoom;
 }
 // The coach's plan: every day one stat, the weakest when the day starts, trains COACH_BONUS faster in every gym.
@@ -1759,22 +1796,44 @@ screens.settings = () => {
 
 // ---------- profile ----------
 screens.profile = async () => {
-  backdrop('lobby');
-  const punchShare = save.wins ? Math.min(100, Math.round((save.punchKo / Math.max(1, save.punchKo + save.wins * 2)) * 100)) : 50;
+  backdrop('look');
+  const AT = (S.sl + 24 + S.W - S.sr - 24 - 432) / 2 / S.W;
+  const big = $('#bigname', bg); big.style.left = AT * 100 + '%'; big.innerHTML = esc(save.nick).split(' ').map((w) => `<span>${w}</span>`).join('');
+  const fights = save.punchKo + save.wins * 2, punchShare = save.wins ? Math.min(100, Math.round((save.punchKo / Math.max(1, fights)) * 100)) : 50;
+  const league = T('league.' + Math.min(LEAGUE_COUNT - 1, Math.floor((save.maxLevel - 1) / 10)));
+  const need = xpNeed(), part = Math.min(1, save.xp / need), round = 2 * Math.PI * 31;
+  // The body's bars share one scale, so the weakest side is seen at a glance.
+  const stats = GYM_STATS.map((k) => [k, save.stats[k] || 0]), top = Math.max(20, ...stats.map((x) => x[1])), best = Math.max(...stats.map((x) => x[1]));
+  const worn = [[GLOVES.find((g) => g.id === save.glove) || GLOVES[0], 'glove'], [WEAPONS.find((g) => g.id === save.weapon) || WEAPONS[0], 'weapon'], [SKILLS.find((g) => g.id === save.skill) || SKILLS[0], 'skill']];
+  const recs = [[save.bestStreak || '\u2013', 'record.streak', 'flame'], [save.fastestKo ? clock(save.fastestKo) : '\u2013', 'record.fastest', 'bolt'], [save.bestCombo ? save.bestCombo + 'x' : '\u2013', 'record.combo', 'glove']];
   mount(`${header(T('profile.title'))}
-    <div class="abs col gap8" style="right:24px;top:28px;width:360px">
-      <div><div class="row gap10"><div class="h2">${esc(save.nick)}</div>${save.nameStyle >= 0 ? `<span class="lbl gold">${T('album.title.set.' + save.nameStyle)}</span>` : ''}</div><div class="small">Sv ${save.plevel} \u00b7 ${T('lobby.player.line', T('league.' + Math.min(LEAGUE_COUNT - 1, Math.floor((save.maxLevel - 1) / 10))), save.maxLevel)}</div></div>
-      <div class="lbl gold" style="margin-top:2px">${T('record.title')}</div>
-      <div class="row gap8 recs">${[[save.bestStreak || '\u2013', 'record.streak', 'flame'], [save.fastestKo ? clock(save.fastestKo) : '\u2013', 'record.fastest', 'bolt'], [save.bestCombo ? save.bestCombo + 'x' : '\u2013', 'record.combo', 'glove']].map(([v, k, i]) => `<div class="tile grow"><span class="rec-ic">${ic(i)}</span><div class="num gold">${v}</div><div class="small">${T(k)}</div></div>`).join('')}</div>
-      <div class="lbl muted" style="margin-top:4px">${T('profile.style.title')}</div>
-      <div class="row gap8"><div class="bar grow" style="height:6px"><i style="width:${punchShare}%"></i></div><span class="small">${T('profile.style.punch', punchShare)} \u00b7 ${T('profile.style.gun', 100 - punchShare)}</span></div>
-      <div class="row" style="margin-top:4px"><span class="lbl muted">${T('profile.recent.title')}</span><div class="small ml-auto">${save.wins} ${T('profile.stat.wins')} \u00b7 ${save.punchKo} ${T('profile.stat.punch_ko')}</div></div>
-      <div class="col gap4">${save.history.length ? save.history.slice(0, 3).map((h) => `<div class="row gap8"><span class="lbl ${h.won ? 'teal' : 'red'}" style="width:76px;font-size:11px">${T(h.won ? 'profile.recent.won' : 'profile.recent.lost')}</span><span class="small">${T('profile.recent.detail', h.n, h.wave)}</span></div>`).join('') : `<div class="small">${T('profile.recent.none')}</div>`}</div>
-      <button class="btn ghost sm center" id="edit" style="margin-top:6px"><span class="num">${T('profile.edit')}</span></button>
+    <div class="abs lk-turn pf-turn" id="turn"></div>
+    <button class="abs btn pf-edit" id="edit"><span class="num">${T('profile.edit')}</span><span class="num">\u203a</span></button>
+    <div class="abs pf">
+      <div class="pf-head">
+        <div class="pf-ring"><svg viewBox="0 0 72 72"><circle cx="36" cy="36" r="31"/><circle class="on" cx="36" cy="36" r="31" stroke-dasharray="${(round * part).toFixed(1)} ${round.toFixed(1)}"/></svg><b>${save.plevel}</b><span>${T('profile.level')}</span></div>
+        <div class="grow"><div class="row gap8"><div class="h2 pf-nick">${esc(save.nick)}</div></div>
+          <div class="row gap8 pf-sub"><span class="pill">${league}</span>${save.nameStyle >= 0 ? `<span class="lbl gold">${T('album.title.set.' + save.nameStyle)}</span>` : ''}<span class="small">${T('profile.next_level', need - save.xp)}</span></div></div>
+        <div class="pf-count"><b>${save.wins}</b><span>${T('profile.wins')}</span></div><div class="pf-count"><b>${save.punchKo}</b><span>${T('profile.kos')}</span></div>
+      </div>
+      <div class="pf-recs">${recs.map(([v, k, i]) => `<div class="pf-rec ${v === '\u2013' ? 'none' : ''}">${ic(i, 'l')}<div><div class="num">${v}</div><div class="small">${T(k)}</div></div></div>`).join('')}</div>
+      <div class="pf-two">
+        <button class="pf-card pressable" id="gym"><div class="lbl">${T('profile.body.title')}</div>
+          ${stats.map(([k, v]) => `<div class="pf-stat ${v === best && v ? 'best' : ''}"><span>${T('gym.stat.' + k)}</span><i><u style="width:${v ? Math.max(3, (v / top) * 100) : 0}%"></u></i><b>${v}</b></div>`).join('')}</button>
+        <div class="col pf-right">
+          <button class="pf-card pressable" id="gear"><div class="lbl">${T('profile.gear.title')}</div><div class="pf-worn">${worn.map(([g]) => `<span><img src="./img/gear/${g.icon}.png" alt=""></span>`).join('')}</div></button>
+          <div class="pf-card"><div class="row"><span class="lbl grow">${T('profile.form.title')}</span></div>
+            ${save.history.length ? `<div class="pf-form">${save.history.slice(0, 7).reverse().map((h) => `<span class="${h.won ? 'w' : ''}">${h.n}</span>`).join('')}</div>` : `<div class="small">${T('profile.recent.none')}</div>`}
+            <div class="pf-style"><span>${T('profile.style.punch', punchShare)}</span><i><u style="width:${punchShare}%"></u></i><span>${T('profile.style.gun', 100 - punchShare)}</span></div></div>
+        </div>
+      </div>
     </div>`);
   on('#back', 'click', () => go('lobby'));
   on('#edit', 'click', () => go('character'));
-  await showFighter('lobby');
+  on('#gym', 'click', () => go('gym'));
+  on('#gear', 'click', () => go('gear'));
+  turnable($('#turn'));
+  await showFighter('full', -1, AT);
 };
 
 // ---------- start ----------
