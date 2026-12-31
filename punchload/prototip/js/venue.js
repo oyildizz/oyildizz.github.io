@@ -66,7 +66,7 @@ export class Canvas {
         .replace('#include <normal_fragment_maps>', `vec2 e = vec2(1.0 / 1024.0, 1.0 / 640.0);
           float hx = texture2D(wear, at + vec2(e.x, 0.0)).b - texture2D(wear, at - vec2(e.x, 0.0)).b, hz = texture2D(wear, at + vec2(0.0, e.y)).b - texture2D(wear, at - vec2(0.0, e.y)).b;
           vec2 grain = (texture2D(weave, vFloor * 1.7).xy - 0.5) * 0.85 + (texture2D(weave, vFloor.yx * 0.43).xy - 0.5) * 0.25;
-          vec3 up = normalize(vec3(-hx * 3.4 + dip.x + grain.x, 1.0, -hz * 3.4 + dip.y + grain.y));
+          vec3 up = normalize(vec3(-hx * 3.4 - dip.x + grain.x, 1.0, -hz * 3.4 - dip.y + grain.y));
           normal = normalize((viewMatrix * vec4(up, 0.0)).xyz);`);
     };
     this.mesh = new THREE.Mesh(geo, m); this.mesh.receiveShadow = true;
