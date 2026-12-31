@@ -1,15 +1,15 @@
-// Body types. Every fighter shares a few ready-made bodies; these numbers turn them into different builds by swelling the
+// Body types. These numbers turn a fighter's own body into different builds by swelling the
 // muscles around the bones, and by moving the shoulders out. 1 = as drawn.
 import * as THREE from 'three';
 
 // chest, waist: [wide, deep]; arm: upper arm, fore: forearm; out: metres the shoulders move outwards; tall: whole body.
 export const BUILDS = {
-  athlete: { tall: 1, chest: [1.1, 1.1], waist: [0.99, 1], neck: 1.12, delt: 1.2, arm: 1.2, fore: 1.14, thigh: 1.12, calf: 1.12, out: 0.016, head: 0.96 },
-  tank: { tall: 1.05, chest: [1.16, 1.2], waist: [1.2, 1.3], neck: 1.3, delt: 1.3, arm: 1.3, fore: 1.25, thigh: 1.26, calf: 1.2, out: 0.035, head: 0.95 },
-  brawler: { tall: 0.98, chest: [1.2, 1.2], waist: [1.04, 1.06], neck: 1.3, delt: 1.4, arm: 1.42, fore: 1.3, thigh: 1.24, calf: 1.2, out: 0.035, head: 0.95 },
-  tall: { tall: 1.09, chest: [1.05, 1.02], waist: [0.94, 0.96], neck: 1.05, delt: 1.12, arm: 1.08, fore: 1.06, thigh: 1.02, calf: 1.04, out: 0.02, head: 0.92 },
-  quick: { tall: 0.97, chest: [1.04, 1.04], waist: [0.96, 0.98], neck: 1.04, delt: 1.12, arm: 1.12, fore: 1.1, thigh: 1.08, calf: 1.1, out: 0.008, head: 0.99 },
-  champion: { tall: 1.09, chest: [1.18, 1.16], waist: [1.02, 1.02], neck: 1.24, delt: 1.36, arm: 1.34, fore: 1.24, thigh: 1.2, calf: 1.18, out: 0.036, head: 0.93 },
+  athlete: { tall: 1.05 },
+  tank: { tall: 1.08, chest: [1.08, 1.12], waist: [1.13, 1.24], neck: 1.14, delt: 1.1, arm: 1.12, fore: 1.1, thigh: 1.12, calf: 1.08, out: 0.014, head: 0.99 },
+  brawler: { tall: 1.03, chest: [1.08, 1.08], waist: [1.02, 1.04], neck: 1.12, delt: 1.16, arm: 1.18, fore: 1.14, thigh: 1.1, calf: 1.08, out: 0.016, head: 0.99 },
+  tall: { tall: 1.13, chest: [0.97, 0.95], waist: [0.94, 0.95], neck: 0.98, delt: 0.96, arm: 0.94, fore: 0.96, thigh: 0.94, calf: 0.97, out: 0, head: 0.95 },
+  quick: { tall: 1.01, chest: [0.94, 0.93], waist: [0.93, 0.93], neck: 0.95, delt: 0.93, arm: 0.9, fore: 0.94, thigh: 0.93, calf: 0.96, out: -0.006, head: 1 },
+  champion: { tall: 1.12, chest: [1.06, 1.05], waist: [1, 1], neck: 1.08, delt: 1.1, arm: 1.1, fore: 1.08, thigh: 1.05, calf: 1.05, out: 0.012, head: 0.97 },
 };
 
 const shapes = new Map();
@@ -55,6 +55,7 @@ function shape(mesh, kind) {
 
 export function applyBuild(fighter, kind) {
   const B = BUILDS[kind]; if (!B) return;
+  if (!B.chest) { fighter.body.scale.multiplyScalar(B.tall); fighter.tall = B.tall; return; } // as drawn
   fighter.body.updateMatrixWorld(true);
   fighter.body.traverse((o) => { if (o.isSkinnedMesh) o.geometry = shape(o, kind); });
   const b = fighter.bones, v = new THREE.Vector3(), r = new THREE.Vector3();

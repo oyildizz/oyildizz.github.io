@@ -1,7 +1,7 @@
 // The fight: duel, crowd waves and the prologue final. Logic coordinates: lx = screen right, lz = into the screen.
 // World coordinates mirror x (the camera looks down +z, so screen right is -x).
-import { THREE, Ring, FaceOff, facePicture, drawHidden, makeFighter, kitBodies, preloadBody, loadPicture, slowMo, view } from './engine.js';
-import { TUNE, punchPower, playerHealth, rivalHealth, CARDS, T, levelInfo, GLOVES, WEAPONS, passLook, RIVAL_BODY, crowdLooks, lookPicture, rivalLook, playerLook } from './data.js';
+import { THREE, Ring, FaceOff, facePicture, drawHidden, makeFighter, preloadBody, slowMo, view } from './engine.js';
+import { TUNE, punchPower, playerHealth, rivalHealth, CARDS, T, levelInfo, GLOVES, WEAPONS, passLook, RIVAL_BODY, crowdLooks, rivalLook, playerLook } from './data.js';
 import { sfx } from './sfx.js';
 
 const R = TUNE.rival;
@@ -87,7 +87,7 @@ export class Fight {
       // Everyone who will step in is loaded now, so nobody arrives late in a wave.
       const crowd = crowdLooks(I.city || 0);
       const who = [...crowd.normal, ...crowd.fast, ...crowd.armored, ...(I.bossLook ? [I.bossLook] : [])];
-      await Promise.all(who.flatMap((id) => [...kitBodies(RIVAL_BODY[id]).map(preloadBody), loadPicture(lookPicture(id)).catch(() => null)]));
+      await Promise.all(who.map((id) => preloadBody(RIVAL_BODY[id])));
       this.queueWave(0);
     } else {
       await this.spawnRival();
