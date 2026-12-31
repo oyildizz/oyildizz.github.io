@@ -3,7 +3,7 @@ import {
   T, loadStrings, levelInfo, rivalHealth, LEAGUE_COUNT, LEVELS_PER_LEAGUE, MODELS, LOOK_COLORS, GLOVES, WEAPONS, SKILLS, STORE,
   TUNE, PASS_TIERS, PASS_POINTS_PER_TIER, passReward, passLook, outfitColors, seasonSet, isCosmetic, OUTFIT_TIERS, SEASON_MAIN, HIT_TINTS, ALBUM_KEYS, MOODS, MOOD_GOLD, MOOD_GEMS, SURPRISE_GEMS, GYM_STATS, DAILY, CARDS, crowdLooks, rivalLook, playerLook, OUTFITS, PLAYER_BUILDS, START_KIT,
 } from './data.js';
-import { THREE, startLoop, facePicture, loadCore, manager, Showcase, partsOf, kitBodies, KIT_COLORS, OWN_SKIN, OWN_HAIR, view, renderer, preloadBody, loadRingAssets } from './engine.js';
+import { THREE, startLoop, facePicture, loadCore, manager, Showcase, PEOPLE, KIT_COLORS, view, renderer, preloadBody, loadRingAssets } from './engine.js';
 import { Fight, warmUp } from './fight.js';
 import { sfx, unlockAudio, setSound, setMusic, playMusic, fetchSounds, soundState } from './sfx.js';
 import * as story from './story.js';
@@ -362,7 +362,7 @@ screens.boot = async () => {
   step.textContent = T('boot.step.world');
   fetchSounds();
   await loadCore();
-  await Promise.all([...kitBodies(save.model).map(preloadBody), preloadBody('FighterA'), loadRingAssets(), preloadBody('Referee'), preloadBody('Coach')]);
+  await Promise.all([preloadBody(save.model), loadRingAssets(), preloadBody('Referee'), preloadBody('Coach')]);
   await picture('./img/arena.jpg');
   // A phone that can't prepare ahead just does it when the fight opens.
   const worn = GLOVES.find((g) => g.id === save.glove) || GLOVES[0];
@@ -422,12 +422,11 @@ screens.character = async ({ first } = {}) => {
     <div class="abs lk-panel"><div id="lk"></div>
       <div class="row gap8 lk-foot"><button class="btn ghost" id="random"><span class="num">${T('character.button.random')}</span></button><button class="btn grow" id="ok"><span class="num">${T(first ? 'character.button.continue' : 'character.button.save')}</span><span class="num">\u203a</span></button></div></div>`);
   const paint = () => (Object.keys(draft.paint).length ? { ...draft.paint } : null);
-  const boxer = () => draft.kit.top !== 'own';
   const swatches = (p, name) => {
-    const kitOwn = p !== 'skin' && p !== 'hair' && boxer(), now = draft.paint[p] == null ? null : draft.paint[p];
-    // In a boxing kit the first swatch is the kit's own colour; on the drawn clothes and on skin and hair it means "as drawn".
+    const kitOwn = p !== 'skin' && p !== 'hair', now = draft.paint[p] == null ? null : draft.paint[p];
+    // The first swatch is the kit's own colour; on skin and hair it is the one this fighter was born with.
     const list = kitOwn ? [KIT_COLORS[p], ...LOOK_COLORS[p].filter((c) => c !== KIT_COLORS[p])] : [null, ...LOOK_COLORS[p]];
-    return `<div class="lk-row"><span class="lbl">${name}</span><div class="lk-sws">${list.map((c, i) => `<button class="lk-sw ${now === c || (kitOwn && now === null && i === 0) ? 'on' : ''} ${c == null && p !== 'skin' && p !== 'hair' ? 'own' : ''}" data-p="${p}" data-c="${c == null ? '' : c}" ${c == null ? (p === 'skin' || p === 'hair' ? `style="--c:${hex((p === 'skin' ? OWN_SKIN : OWN_HAIR)[draft.model])}"` : '') : `style="--c:${hex(c)}"`}></button>`).join('')}</div></div>`;
+    return `<div class="lk-row"><span class="lbl">${name}</span><div class="lk-sws">${list.map((c, i) => `<button class="lk-sw ${now === c || (kitOwn && now === null && i === 0) ? 'on' : ''} " data-p="${p}" data-c="${c == null ? '' : c}" style="--c:${hex(c == null ? PEOPLE[draft.model][p === 'skin' ? 'tone' : 'hairColor'] : c)}"></button>`).join('')}</div></div>`;
   };
   const wears = () => OUTFITS.filter((o) => !(woman() && o === 'vest'));
   const PAGE = {
@@ -435,10 +434,10 @@ screens.character = async ({ first } = {}) => {
     body: () => `<div class="lbl muted">${T('character.build.title')}</div>
       <div class="lk-builds">${PLAYER_BUILDS.map((b) => `<button class="lk-build ${draft.kit.build === b ? 'on' : ''}" data-build="${b}"><img src="./img/hero/build-${b}.webp" alt=""><span class="rail-lbl">${T('character.build.' + b)}</span></button>`).join('')}</div>
       <div class="small">${T('character.build.note')}</div>
-      ${boxer() ? `<div class="row lk-ink"><span class="lbl muted grow">${T('character.ink.title')}</span>${[false, true].map((v) => `<button class="lk-chip ${!!draft.kit.ink === v ? 'on' : ''}" data-ink="${v ? 1 : ''}"><span class="num">${T('character.ink.' + (v ? 'on' : 'off'))}</span></button>`).join('')}</div>` : ''}`,
+      <div class="row lk-ink"><span class="lbl muted grow">${T('character.ink.title')}</span>${[false, true].map((v) => `<button class="lk-chip ${!!draft.kit.ink === v ? 'on' : ''}" data-ink="${v ? 1 : ''}"><span class="num">${T('character.ink.' + (v ? 'on' : 'off'))}</span></button>`).join('')}</div>`,
     head: () => `<div class="lk-rows big">${swatches('skin', T('character.color.skin'))}${swatches('hair', T('character.color.hair'))}</div>`,
     outfit: () => `<div class="lk-wears">${wears().map((o) => `<button class="lk-wear ${draft.kit.top === o ? 'on' : ''}" data-wear="${o}"><img src="./img/hero/${draft.model}-${o}.webp" alt=""><span class="num">${T('character.wear.' + o)}</span></button>`).join('')}</div>
-      <div class="lk-rows">${(boxer() ? [['bottom', 'shorts'], ['trim', 'trim'], ['boot', 'boot'], ...(draft.kit.top === 'vest' || woman() ? [['top', woman() ? 'top' : 'vest']] : [])] : ['top', 'bottom', 'trim'].filter((p) => partsOf(draft.model).includes(p)).map((p) => [p, p])).map(([p, n]) => swatches(p, T('character.color.' + n))).join('')}</div>`,
+      <div class="lk-rows">${[['bottom', 'shorts'], ['trim', 'trim'], ['boot', 'boot'], ...(draft.kit.top !== 'bare' || woman() ? [['top', draft.kit.top === 'own' ? 'jacket' : woman() ? 'top' : 'vest']] : [])].map(([p, n]) => swatches(p, T('character.color.' + n))).join('')}</div>`,
   };
   const body = () => {
     ui.querySelectorAll('[data-step]').forEach((el) => el.classList.toggle('on', el.dataset.step === step));
@@ -475,15 +474,18 @@ screens.character = async ({ first } = {}) => {
   });
   const view3 = turnable($('#turn'), () => nick.blur());
   let shown = false;
+  const glove = GLOVES.find((g) => g.id === save.glove) || GLOVES[0], lookOf = (model) => ({ ...playerLook({ paint: paint(), kit: draft.kit }), gear: glove.icon, ...HERO });
   const preview = async () => {
-    const glove = GLOVES.find((g) => g.id === save.glove) || GLOVES[0];
     showKey = '';
-    await show.setFighter(draft.model, { ...playerLook({ paint: paint(), kit: draft.kit }), gear: glove.icon, ...HERO });
+    const model = draft.model, late = setTimeout(() => { const el = ui.querySelector(`[data-model="${model}"]`); if (el) el.classList.add('wait'); }, 120);
+    try { await show.setFighter(model, lookOf(model)); } catch (e) { toast(T('app.loading.failed')); } finally { clearTimeout(late); const el = ui.querySelector('.lk-face.wait'); if (el) el.classList.remove('wait'); }
     if (current !== 'character') return;
     view3.set();
     if (!shown) { shown = true; show.framing(VIEW[step], AT); show.activate(); }
   };
   body(); await preview();
+  // The other fighters get ready while the player looks around, so a tap shows them at once.
+  for (const m of MODELS) { if (current !== 'character') return; if (m.id !== draft.model) await show.ready(m.id, lookOf(m.id)).catch(() => {}); }
 };
 
 // ---------- lobby ----------
@@ -1787,7 +1789,7 @@ screens.settings = () => {
   on('#vib', 'click', () => { save.settings.vibration = !save.settings.vibration; persist(); go('settings'); });
   on('#char', 'click', () => go('character'));
   on('#cred', 'click', () => modal(`<div class="row"><div class="h2">${T('credits.title')}</div><button class="iconbtn ml-auto" id="x">${ic('close')}</button></div>
-    <div class="col gap8 scroll" style="margin-top:10px;max-height:240px;width:520px">${['meshy', 'quaternius', 'cmu', 'fonts'].map((k) => `<div><div class="lbl red">${T('credits.' + k + '.title')}</div><div class="small" style="color:var(--text)">${T('credits.' + k + '.body')}</div></div>`).join('')}
+    <div class="col gap8 scroll" style="margin-top:10px;max-height:240px;width:520px">${['people', 'meshy', 'quaternius', 'cmu', 'fonts'].map((k) => `<div><div class="lbl red">${T('credits.' + k + '.title')}</div><div class="small" style="color:var(--text)">${T('credits.' + k + '.body')}</div></div>`).join('')}
     <div><div class="lbl red">${T('credits.sound.title')}</div><div class="small" style="color:var(--text)">${T('credits.sound.body')}</div></div><div><div class="lbl red">three.js</div><div class="small" style="color:var(--text)">three.js, MIT License</div></div></div>`, (m, c) => on('#x', 'click', c, m)));
   on('#reset', 'click', () => modal(`<div class="h2">${T('proto.reset')}</div><div class="body muted" style="margin-top:8px;max-width:420px">${T('proto.reset.confirm')}</div>
     <div class="row gap10" style="margin-top:16px"><button class="btn grow" id="y"><span class="num">${T('proto.reset.yes')}</span></button><button class="btn ghost" id="n"><span class="num">${T('character.button.cancel')}</span></button></div>`,
@@ -1796,6 +1798,7 @@ screens.settings = () => {
 
 // ---------- profile ----------
 screens.profile = async () => {
+  for (const m of MODELS) preloadBody(m.id).catch(() => {}); // "edit" is one tap away: every fighter is here by then
   backdrop('look');
   const AT = (S.sl + 24 + S.W - S.sr - 24 - 432) / 2 / S.W;
   const big = $('#bigname', bg); big.style.left = AT * 100 + '%'; big.innerHTML = esc(save.nick).split(' ').map((w) => `<span>${w}</span>`).join('');

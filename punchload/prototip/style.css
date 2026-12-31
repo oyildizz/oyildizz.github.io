@@ -666,3 +666,4 @@ input.name{-webkit-user-select:text;user-select:text;touch-action:auto}
 .pf-style{display:flex;align-items:center;gap:6px;font-size:10px;font-weight:600;color:var(--muted);white-space:nowrap}.pf-style i{flex:1;height:5px;background:var(--energy)}.pf-style u{display:block;height:100%;background:var(--action)}
 .lk-rail .ic.l{width:26px;height:26px}
 .topface{position:relative;width:42px;height:42px;overflow:hidden;background:linear-gradient(160deg,#7c1418,#1d0f11);border:1px solid var(--action)}.topface img{position:absolute;left:50%;top:-6px;height:92px;transform:translateX(-50%)}
+.lk-face.wait img{animation:lkwait .5s ease-in-out infinite alternate}@keyframes lkwait{to{opacity:.35}}
