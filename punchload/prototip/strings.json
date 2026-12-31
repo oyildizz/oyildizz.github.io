@@ -1609,5 +1609,21 @@
  "pass.wardrobe": "DOLAP",
  "pass.wardrobe.title": "KAZANDIĞIN GÖRÜNÜMLER",
  "pass.wardrobe.none": "Bir sezon ödülü alınca burada durur.",
- "pass.wardrobe.season": "Sezon {0}"
+ "pass.wardrobe.season": "Sezon {0}",
+ "pass.kind.finisher": "SON DARBE",
+ "pass.got.finisher": "Yeni son darbe: {0}, takıldı",
+ "fin.watch": "İZLE",
+ "fin.again": "TEKRAR İZLE",
+ "fin.close": "KAPAT",
+ "fin.at": "{0}. kademede senin olur",
+ "fin.at.paid": "Premium · {0}. kademede senin olur",
+ "fin.auto": "Otomatik",
+ "fin.auto.note": "Yumruğuna göre oyun seçer",
+ "fin.plain": "Kendi rengi",
+ "fin.next": "{0}/{1} nakavt · sıradaki {2}",
+ "fin.full": "{0} nakavt · bütün renkler açık",
+ "fin.shut": "{1} renk, bununla {0} nakavtta açılır",
+ "fin.new": "YENİ RENK",
+ "chest.sure": "İÇİ BELLİ",
+ "chest.silver.sure": "{0} altın · {1} elmas\nKartlar: {2}"
 }

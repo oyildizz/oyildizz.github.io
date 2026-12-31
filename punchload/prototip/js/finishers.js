@@ -3,6 +3,7 @@
 import { THREE, filmOn, fadeFrom, canvas as picture } from './engine.js';
 import { sfx, muffle } from './sfx.js';
 import { HALF_W, HALF_D } from './venue.js';
+import { SEASON_FINISHERS } from './data.js';
 
 const V = () => new THREE.Vector3(), PI = Math.PI, TAU = PI * 2, R = Math.random, UP = new THREE.Vector3(0, 1, 0);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), mix = (a, b, k) => a + (b - a) * k;
@@ -18,7 +19,7 @@ class Motes {
     const g = this.g = new THREE.InstancedBufferGeometry(), q = new THREE.PlaneGeometry(1, 1); g.index = q.index; g.setAttribute('position', q.attributes.position);
     const add = (n, k) => { const a = new THREE.InstancedBufferAttribute(new Float32Array(MANY * k), k); a.setUsage(THREE.DynamicDrawUsage); g.setAttribute(n, a); return a; };
     this.at = add('at', 3); this.way = add('way', 3); this.tone = add('tone', 4); this.form = add('form', 3); g.instanceCount = 0;
-    this.age = new Float32Array(MANY); this.life = new Float32Array(MANY); this.size = new Float32Array(MANY); this.kind = new Uint8Array(MANY); this.seed = new Float32Array(MANY); this.n = 0; this.max = MANY; this.hang = false; this.tint = new THREE.Color(1, 1, 1);
+    this.age = new Float32Array(MANY); this.life = new Float32Array(MANY); this.size = new Float32Array(MANY); this.kind = new Uint8Array(MANY); this.seed = new Float32Array(MANY); this.n = 0; this.max = MANY; this.hang = false; this.tint = new THREE.Color(1, 1, 1); this.hue = null;
     this.mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
       vertexShader: `attribute vec3 at;attribute vec3 way;attribute vec4 tone;attribute vec3 form;varying vec2 vP;varying vec4 vC;varying float vK;
         void main() { vP = position.xy * 2.0; vC = tone; vK = form.z; vec4 c = modelViewMatrix * vec4(at, 1.0); vec2 v = (mat3(modelViewMatrix) * way).xy; float l = length(v);
@@ -34,6 +35,13 @@ class Motes {
     let i = this.n; if (i < this.max) this.n++; else { i = 0; for (let j = 1; j < this.max; j++) if (this.life[j] - this.age[j] < this.life[i] - this.age[i]) i = j; } // full: the one nearest its end makes room
     this.at.setXYZ(i, x, y, z); this.way.setXYZ(i, vx, vy, vz); this.age[i] = 0; this.life[i] = life; this.size[i] = size; this.kind[i] = kind; this.seed[i] = R();
   }
+  // The same small things in the colour the player won: white hot when fresh, then the colour alone.
+  dye(t, i, j, f, s, H) {
+    const C = this.tone.array, F = this.form.array, w = t === FLAKE ? 0.3 : 0.6 * f * f, age = this.age[i], seed = this.seed[i];
+    const h = t === SPARK ? 5.5 * f * (0.7 + 0.3 * Math.sin(age * 60 + seed * 30)) : t === EMBER ? 5 * Math.min(1, f * 2) * (0.6 + 0.4 * Math.sin(age * 11 + seed * 40)) : t === FLAKE ? 1.9 * Math.min(1, f * 3) * Math.min(1, age * 30 + 0.2) * (0.65 + 0.35 * Math.sin(seed * 50 + age * 6)) : 2.6 * Math.min(1, f * 4);
+    C[j] = h * mix(H.r, 1, w); C[j + 1] = h * mix(H.g, 1, w); C[j + 2] = h * mix(H.b, 1, w); C[j + 3] = 0;
+    F[i * 3] = t === DROP ? s * 1.5 : s; F[i * 3 + 1] = t === SPARK ? 0.045 : t === FLAKE ? -seed * 6 : t === DROP ? 0.012 : 0; F[i * 3 + 2] = t === FLAKE ? 1 : 0;
+  }
   drop(i) { const l = --this.n; if (i === l) return; for (const a of [this.at, this.way]) a.setXYZ(i, a.getX(l), a.getY(l), a.getZ(l)); this.age[i] = this.age[l]; this.life[i] = this.life[l]; this.size[i] = this.size[l]; this.kind[i] = this.kind[l]; this.seed[i] = this.seed[l]; }
   clear() { this.n = 0; this.g.instanceCount = 0; this.hang = false; }
   update(dt, light = 1) {
@@ -47,8 +55,9 @@ class Motes {
       if (A[j + 1] < 0.03) { if (t === DROP) { this.life[i] = 0.001; } A[j + 1] = 0.03; W[j + 1] *= -0.35; W[j] *= 0.6; W[j + 2] *= 0.6; }
     }
     for (let i = 0; i < this.n; i++) {
-      const t = this.kind[i], j = i * 4, k = Math.min(1, this.age[i] / this.life[i]), f = 1 - k, s = this.size[i], T = this.tint;
-      if (t === SPARK) { const h = 5.5 * f * (0.7 + 0.3 * Math.sin(this.age[i] * 60 + this.seed[i] * 30)); C[j] = h; C[j + 1] = h * (0.14 + 0.36 * f * f); C[j + 2] = h * 0.1 * f * f; C[j + 3] = 0; F[i * 3] = s; F[i * 3 + 1] = 0.045; F[i * 3 + 2] = 0; }
+      const t = this.kind[i], j = i * 4, k = Math.min(1, this.age[i] / this.life[i]), f = 1 - k, s = this.size[i], T = this.tint, H = this.hue;
+      if (H && t !== DUST) this.dye(t, i, j, f, s, H);
+      else if (t === SPARK) { const h = 5.5 * f * (0.7 + 0.3 * Math.sin(this.age[i] * 60 + this.seed[i] * 30)); C[j] = h; C[j + 1] = h * (0.14 + 0.36 * f * f); C[j + 2] = h * 0.1 * f * f; C[j + 3] = 0; F[i * 3] = s; F[i * 3 + 1] = 0.045; F[i * 3 + 2] = 0; }
       else if (t === EMBER) { const h = 6 * Math.min(1, f * 2) * (0.6 + 0.4 * Math.sin(this.age[i] * 11 + this.seed[i] * 40)); C[j] = h; C[j + 1] = h * 0.3; C[j + 2] = h * 0.05; C[j + 3] = 0; F[i * 3] = s; F[i * 3 + 1] = 0; F[i * 3 + 2] = 0; }
       else if (t === DUST) { const h = 0.13 * f * Math.min(1, k * 9) * light; C[j] = h * T.r; C[j + 1] = h * T.g * 0.97; C[j + 2] = h * T.b * 0.93; C[j + 3] = 0.2 * f * Math.min(1, k * 9); F[i * 3] = s * (0.5 + 1.5 * Math.sqrt(k)); F[i * 3 + 1] = 0; F[i * 3 + 2] = 0; }
       else if (t === FLAKE) { const h = 1.9 * Math.min(1, f * 3) * Math.min(1, this.age[i] * 30 + 0.2) * (0.65 + 0.35 * Math.sin(this.seed[i] * 50 + this.age[i] * 6)); C[j] = h * 0.62; C[j + 1] = h * 0.86; C[j + 2] = h * 1.15; C[j + 3] = 0; F[i * 3] = s; F[i * 3 + 1] = -this.seed[i] * 6; F[i * 3 + 2] = 1; }
@@ -67,6 +76,7 @@ class Paper {
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); this.mesh.frustumCulled = false; this.mesh.count = 0; scene.add(this.mesh);
     this.d = new Float32Array(SHEETS * 8); this.n = 0; this.t = 0;
   }
+  paint(hue) { const m = this.mesh.material; m.color.setHex(0xFFB52E); m.emissive.setHex(0x6A3200); if (hue) { m.color.copy(hue); m.emissive.copy(hue).multiplyScalar(0.35); } }
   // They leave a frame or two apart, so the rain grows.
   rain(n, x, z, wide) { this.n = n; this.t = 0; for (let i = 0; i < n; i++) { const a = R() * TAU, r = Math.sqrt(R()) * wide; this.d.set([x + Math.cos(a) * r, 1.9 + R() * 2.6, z + Math.sin(a) * r, 0.75 + R() * 0.6, R() * TAU, 3 + R() * 6, R() * TAU, i / n * 0.35], i * 8); } }
   clear() { this.n = 0; this.mesh.count = 0; }
@@ -87,11 +97,11 @@ class Rings {
   constructor(scene) {
     const g = this.g = new THREE.InstancedBufferGeometry(), q = new THREE.PlaneGeometry(2, 2); q.rotateX(-PI / 2); g.index = q.index; g.setAttribute('position', q.attributes.position);
     this.spot = new THREE.InstancedBufferAttribute(new Float32Array(RINGS * 4), 4); this.tone = new THREE.InstancedBufferAttribute(new Float32Array(RINGS * 4), 4); g.setAttribute('spot', this.spot); g.setAttribute('tone', this.tone); g.instanceCount = 0;
-    this.t = new Float32Array(RINGS); this.life = new Float32Array(RINGS); this.n = 0;
-    this.mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+    this.t = new Float32Array(RINGS); this.life = new Float32Array(RINGS); this.n = 0; this.hue = null; this.hot = { value: new THREE.Vector3(1, 0.75, 0.32) };
+    this.mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: { hot: this.hot }, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
       vertexShader: `attribute vec4 spot;attribute vec4 tone;varying vec2 vP;varying vec2 vW;varying vec4 vC;varying float vK;varying float vR;
         void main() { vR = spot.z; vP = position.xz * spot.z; vW = spot.xy + vP; vK = spot.w; vC = tone; gl_Position = projectionMatrix * viewMatrix * vec4(vW.x, 0.034, vW.y, 1.0); }`,
-      fragmentShader: `varying vec2 vP;varying vec2 vW;varying vec4 vC;varying float vK;varying float vR;
+      fragmentShader: `uniform vec3 hot;varying vec2 vP;varying vec2 vW;varying vec4 vC;varying float vK;varying float vR;
         float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5); }
         float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y); }
         void main() {
@@ -101,14 +111,15 @@ class Rings {
           else if (vC.a < 1.5) {
             float n = noise(vP * 3.2) * 0.6 + noise(vP * 8.0) * 0.4, edge = r + (n - 0.5) * 0.2 - open * 0.8, rim = smoothstep(-0.13, 0.0, edge) * smoothstep(0.045, 0.0, edge);
             float coal = smoothstep(0.62, 0.9, noise(vP * 17.0) * 0.6 + n * 0.45) * smoothstep(0.02, -0.12, edge) * (1.0 - smoothstep(0.2, 1.0, vK));
-            k = (rim * 1.25 + coal * 0.8) * fade; c = mix(c, vec3(1.0, 0.75, 0.32) * c.r, rim * rim * 0.6); dark = smoothstep(0.03, -0.1, edge) * 0.42 * fade; }
+            k = (rim * 1.25 + coal * 0.8) * fade; c = mix(c, hot * max(c.r, max(c.g, c.b)), rim * rim * 0.6); dark = smoothstep(0.03, -0.1, edge) * 0.42 * fade; }
           else if (vC.a < 2.5) { float e = (r - open * 0.93) * vR; k = (exp(-e * e * 26.0) * 0.8 + exp(-e * e * 2.2) * 0.2 + smoothstep(0.0, -1.2, e) * 0.035) * fade; }
           else { float vein = pow(1.0 - abs(2.0 * noise(vec2(a * 5.0 + noise(vP * 2.5) * 2.0, length(vP) * 1.6)) - 1.0), 7.0), n = noise(vP * 5.0), edge = smoothstep(open * 0.95, open * 0.6, r + (n - 0.5) * 0.35); k = edge * (0.18 + vein * 0.9 + 0.3 * pow(noise(vP * 21.0), 5.0) * 3.0) * fade; dark = edge * 0.18 * fade; }
           gl_FragColor = vec4(c * k, dark);
         }` }));
     this.mesh.frustumCulled = false; this.mesh.renderOrder = 3; scene.add(this.mesh);
   }
-  add(look, x, z, radius, life, r, g, b) { const i = this.n < RINGS ? this.n++ : 0; this.spot.setXYZW(i, x, z, radius, 0); this.tone.setXYZW(i, r, g, b, look); this.t[i] = 0; this.life[i] = life; this.tone.needsUpdate = true; this.g.instanceCount = this.n; }
+  paint(hue) { this.hue = hue; if (hue) this.hot.value.set(mix(hue.r, 1, 0.45), mix(hue.g, 1, 0.45), mix(hue.b, 1, 0.45)); else this.hot.value.set(1, 0.75, 0.32); }
+  add(look, x, z, radius, life, r, g, b) { if (this.hue) { const k = Math.max(r, g, b); r = this.hue.r * k; g = this.hue.g * k; b = this.hue.b * k; } const i = this.n < RINGS ? this.n++ : 0; this.spot.setXYZW(i, x, z, radius, 0); this.tone.setXYZW(i, r, g, b, look); this.t[i] = 0; this.life[i] = life; this.tone.needsUpdate = true; this.g.instanceCount = this.n; }
   clear() { this.n = 0; this.g.instanceCount = 0; }
   update(dt) { if (!this.n) return; for (let i = 0; i < this.n; i++) { this.t[i] += dt; this.spot.setW(i, Math.min(1, this.t[i] / this.life[i])); } this.spot.needsUpdate = true; }
 }
@@ -120,10 +131,10 @@ class Bolt {
     this.p = new Float32Array(KNOTS * 6); this.path = new Float32Array(KNOTS * 3); this.u = new Float32Array(KNOTS * 4); const ix = []; let n = 0;
     for (const len of [TRUNK, TWIG, TWIG]) { for (let i = 0; i < len; i++) { this.u.set([-1, i / (len - 1), 1, i / (len - 1)], (n + i) * 4); if (i < len - 1) { const a = (n + i) * 2; ix.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); } } n += len; }
     const g = this.g = new THREE.BufferGeometry(); g.setIndex(ix); g.setAttribute('position', new THREE.BufferAttribute(this.p, 3)); g.setAttribute('uv', new THREE.BufferAttribute(this.u, 2)); this.count = ix.length; g.setDrawRange(0, 0);
-    this.power = { value: 0 };
-    this.mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: { power: this.power }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+    this.power = { value: 0 }; this.hue = { value: new THREE.Vector3(0.35, 0.55, 1) };
+    this.mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: { power: this.power, hue: this.hue }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
       vertexShader: 'varying vec2 vUv;void main() { vUv = uv; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }',
-      fragmentShader: 'varying vec2 vUv;uniform float power;void main() { float u = abs(vUv.x); gl_FragColor = vec4((vec3(1.0, 1.0, 1.0) * smoothstep(0.1, 0.02, u) * 5.0 + vec3(0.35, 0.55, 1.0) * (pow(1.0 - u, 3.0) * 0.5 + smoothstep(0.3, 0.05, u) * 1.1)) * power, 1.0); }' }));
+      fragmentShader: 'varying vec2 vUv;uniform float power;uniform vec3 hue;void main() { float u = abs(vUv.x); gl_FragColor = vec4((vec3(1.0, 1.0, 1.0) * smoothstep(0.1, 0.02, u) * 5.0 + hue * (pow(1.0 - u, 3.0) * 0.5 + smoothstep(0.3, 0.05, u) * 1.1)) * power, 1.0); }' }));
     this.mesh.frustumCulled = false; this.mesh.renderOrder = 4; scene.add(this.mesh);
   }
   strike(x, z, camera) {
@@ -133,6 +144,7 @@ class Bolt {
     for (let i = 0; i < KNOTS; i++) { const w = i < TRUNK ? 0.42 : 0.2 * (1 - (i - TRUNK) % TWIG / TWIG); for (const s of [0, 1]) { const o = i * 6 + s * 3, k = s ? w : -w; this.p[o] = P[i * 3] + side.x * k; this.p[o + 1] = P[i * 3 + 1]; this.p[o + 2] = P[i * 3 + 2] + side.z * k; } }
     this.g.attributes.position.needsUpdate = true; this.g.setDrawRange(0, this.count);
   }
+  paint(hue) { if (hue) this.hue.value.set(hue.r, hue.g, hue.b); else this.hue.value.set(0.35, 0.55, 1); }
   glow(k) { this.power.value = k; if (k <= 0) this.g.setDrawRange(0, 0); }
 }
 
@@ -187,7 +199,7 @@ const SCRIPT = {
   kor: { len: 2.7, swing: [0.55, 0.05], fall: [1.2, 2.5, { tip: 1 }], pace: (t) => (t < 0.1 ? 0 : t < 0.9 ? 0.2 : mix(0.2, 1, smooth(t, 0.9, 1.0))),
     cam(D, t) { const C = D.shot, k = smooth(t, 0, 0.9); C.yaw = D.side(mix(0.55, 0.05, smooth(t, 0, 2.2))); C.el = mix(0.03, 0.16, k) + 0.2 * smooth(t, 1.0, 1.9); C.near = mix(3, 1.8, k) + 0.5 * smooth(t, 1, 1.6); C.roll = 0.05 * (1 - k); },
     play(D, t) {
-      if (D.cue(0.08)) { D.head(t1); D.sparks(t1, 60, 4.6); sfx.fire(); D.shakeBy(0.3); D.lamps.lend(D.lamps.point).color.setRGB(1, 0.42, 0.1); D.lamps.point.position.set(t1.x, t1.y + 0.3, t1.z).addScaledVector(D.to, -0.5); }
+      if (D.cue(0.08)) { D.head(t1); D.sparks(t1, 60, 4.6); sfx.fire(); D.shakeBy(0.3); D.light(D.lamps.point, 1, 0.42, 0.1); D.lamps.point.position.set(t1.x, t1.y + 0.3, t1.z).addScaledVector(D.to, -0.5); }
       if (D.lamps.lent.has(D.lamps.point)) { const p = D.lamps.point; if (after(D, 0)) p.position.set(D.mid.x, 0.7, D.mid.z); p.intensity = after(D, 0) ? 9 * Math.exp(-(t - D.land) * 1.6) * (0.85 + 0.15 * Math.sin(t * 31)) : 8 * Math.exp(-Math.max(0, t - 0.1) * 1.4); }
       if (after(D, 0) && D.once('coals')) { D.rings.add(1, D.mid.x, D.mid.z, 2.5, 1.5, 3.4, 0.72, 0.08); sfx.fire(); D.each(40, () => { const a = R() * TAU, r = 0.5 + R() * 1.1; D.motes.add(EMBER, D.mid.x + Math.cos(a) * r, 0.05, D.mid.z + Math.sin(a) * r, Math.cos(a) * 0.7, 0.5 + R() * 1.3, Math.sin(a) * 0.7, 0.8 + R() * 0.7, 0.02 + R() * 0.03); }); }
     } },
@@ -195,7 +207,7 @@ const SCRIPT = {
   salter: { len: 2.6, swing: [0, 0], fall: [0.42, 0, { kind: 'fold' }], pace: (t) => (t < 0.06 ? 0.1 : 0.72),
     cam(D, t) { const C = D.shot; C.yaw = D.side(0.25); C.el = 1.2; C.fill = 0.64; C.near = 2.7; C.roll = mix(-0.15, 0.11, t / 2.6); C.lag = 4; },
     play(D, t) {
-      const L = D.lamps; if (D.cue(0.02)) { sfx.dark(); L.lend(L.spot); L.spot.color.setRGB(1, 0.98, 0.94); L.spot.angle = 0.2; L.spot.penumbra = 0.55; L.spot.decay = 1.4; }
+      const L = D.lamps; if (D.cue(0.02)) { sfx.dark(); D.light(L.spot, 1, 0.98, 0.94); L.spot.angle = 0.2; L.spot.penumbra = 0.55; L.spot.decay = 1.4; }
       const off = 1 - 0.95 * smooth(t, 0, 0.15), up = (at) => Math.max(off, t < at ? 0 : t < at + 0.05 ? 0.7 : t < at + 0.1 ? 0.3 : smooth(t, at + 0.1, at + 0.25)); L.bank(up(1.7) , up(1.5), up(1.3));
       for (const [i, at] of [1.3, 1.5, 1.7].entries()) if (D.cue(at)) sfx.lamp(i);
       if (L.lent.has(L.spot)) { L.spot.position.set(D.mid.x + 0.4, 8, D.mid.z - 0.6); L.spot.target.position.set(D.mid.x, 0, D.mid.z); L.spot.intensity = 115 * smooth(t, 0.05, 0.16) * (1 - 0.88 * smooth(t, 1.3, 1.7)); }
@@ -206,7 +218,7 @@ const SCRIPT = {
     cam(D, t) { const C = D.shot; C.yaw = D.side(mix(0.35, -0.1, smooth(t, 0, 1.8))); C.low = 0.3 + 0.5 * smooth(t, 1.25, 2.1); C.near = 2.5; C.fill = 0.6; C.roll = -0.05 * (1 - smooth(t, 0.6, 1.4)); },
     play(D, t) {
       const L = D.lamps, P = L.point, S = L.spot;
-      if (D.cue(0)) { D.flash(0.36, 0.13); sfx.thunder(); L.lend(P).color.setRGB(0.55, 0.7, 1); L.lend(S).color.setRGB(0.6, 0.75, 1); S.angle = 0.7; }
+      if (D.cue(0)) { D.flash(0.36, 0.13); sfx.thunder(); D.light(P, 0.55, 0.7, 1); D.light(S, 0.6, 0.75, 1); S.angle = 0.7; }
       for (const at of [0, 0.1, 0.27, 0.5]) if (D.cue(at + 0.001)) { t2.copy(D.mid).sub(D.eye).setY(0).normalize(); D.boltAt.copy(D.mid).addScaledVector(t2, 1.7).addScaledVector(t3.crossVectors(UP, t2), at ? (R() - 0.5) * 0.7 : 0.45); D.boltAt.x = clamp(D.boltAt.x, -10.8, 10.8); D.boltAt.z = clamp(D.boltAt.z, -6.4, 6.4); D.bolt.strike(D.boltAt.x, D.boltAt.z, D.camera); D.beat = t; if (!at) { D.rings.add(0, D.boltAt.x, D.boltAt.z, 3.4, 0.9, 0.8, 1.2, 2.6); D.dust(D.boltAt.x, D.boltAt.z, 26, 2.6); D.shakeBy(0.4); } }
       const k = t < 0.72 ? Math.exp(-(t - D.beat) * 5) : 0; D.bolt.glow(k > 0.02 ? k : 0); P.position.set(D.boltAt.x, 1.6, D.boltAt.z); P.intensity = 90 * k; S.position.set(D.boltAt.x, 5, D.boltAt.z); S.target.position.copy(D.mid); S.intensity = 260 * k; L.bank(mix(1, 0.42, Math.min(1, t * 8) * (1 - smooth(t, 0.9, 1.6))));
       if (after(D, 0) && D.once('shock')) { D.rings.add(0, D.mid.x, D.mid.z, 2.8, 0.7, 0.5, 0.75, 1.5); D.dust(D.mid.x, D.mid.z, 30, 2.2); D.shakeBy(0.4); sfx.timber(); }
@@ -223,7 +235,7 @@ const SCRIPT = {
     cam(D, t) { const C = D.shot; C.yaw = D.side(0.95 - 2.09 * smooth(t, 0.02, 0.78) + 0.7 * smooth(t, 0.85, 2)); C.el = 0.1 + 0.24 * smooth(t, 0.8, 1.6); C.near = 2.3; C.fill = 0.68; C.lag = t < 0.8 ? 30 : 6; },
     play(D, t) {
       const L = D.lamps, k = smooth(t, 0.05, 0.14) * (1 - smooth(t, 0.7, 1.0));
-      if (D.cue(0.06)) { sfx.ice(); sfx.hush(); L.lend(L.rim).color.setRGB(0.25, 0.62, 1); D.head(t1); D.motes.hang = true; D.each(80, (i) => { const a = R() * TAU, h = R() * 1.9, r = 0.35 + R() * 1.0; if (i < 26) D.motes.add(FLAKE, t1.x + (R() - 0.5) * 0.4, t1.y + (R() - 0.3) * 0.4, t1.z + (R() - 0.5) * 0.4, D.to.x * (1 + R() * 4) + (R() - 0.5) * 3, R() * 2.4, D.to.z * (1 + R() * 4) + (R() - 0.5) * 3, 1.5 + R() * 0.7, 0.03 + R() * 0.045); else D.motes.add(FLAKE, D.mid.x + Math.cos(a) * r, h + 0.1, D.mid.z + Math.sin(a) * r, 0, 0, 0, 1.3 + R() * 0.8, 0.025 + R() * 0.05); }); D.rings.add(3, D.mid.x, D.mid.z, 1.7, 1.6, 0.55, 0.85, 1.25); }
+      if (D.cue(0.06)) { sfx.ice(); sfx.hush(); D.light(L.rim, 0.25, 0.62, 1); D.head(t1); D.motes.hang = true; D.each(80, (i) => { const a = R() * TAU, h = R() * 1.9, r = 0.35 + R() * 1.0; if (i < 26) D.motes.add(FLAKE, t1.x + (R() - 0.5) * 0.4, t1.y + (R() - 0.3) * 0.4, t1.z + (R() - 0.5) * 0.4, D.to.x * (1 + R() * 4) + (R() - 0.5) * 3, R() * 2.4, D.to.z * (1 + R() * 4) + (R() - 0.5) * 3, 1.5 + R() * 0.7, 0.03 + R() * 0.045); else D.motes.add(FLAKE, D.mid.x + Math.cos(a) * r, h + 0.1, D.mid.z + Math.sin(a) * r, 0, 0, 0, 1.3 + R() * 0.8, 0.025 + R() * 0.05); }); D.rings.add(3, D.mid.x, D.mid.z, 1.7, 1.6, 0.55, 0.85, 1.25); }
       if (L.lent.has(L.rim)) { L.rim.intensity = 1.5 + 7 * k; L.rim.position.copy(D.mid).sub(D.eye).setY(0).normalize().multiplyScalar(6).setY(3.4); }
       L.bank(1 - 0.72 * k); D.mood(1 - 0.16 * k, 1 - 0.02 * k, 1 + 0.12 * k, 1 - 0.45 * k); D.glaze(k * 0.012, k * 0.035, k * 0.07);
       if (D.cue(0.7)) { sfx.shatter(); sfx.crowd(1); D.motes.hang = false; }
@@ -289,21 +301,29 @@ const SCRIPT = {
     } },
 };
 const LIST = [
-  ['agac', 'Ağaç Devrildi', 'Timber', 'Rakip kaskatı kesilir, kesilmiş ağaç gibi devrilir; minder toz kaldırır.', 0],
-  ['asansor', 'Asansör', 'Elevator', 'Aparkat rakibi havaya kaldırır; kamera çenesiyle birlikte yükselir.', 0],
-  ['topac', 'Topaç', 'Spinning Top', 'Kroşe rakibi kendi etrafında döndürür, terler havada yay çizer.', 0],
-  ['kor', 'Kor Patlaması', 'Ember Burst', 'Yumruk kıvılcım saçar; düştüğü yerde minder kor kor yanar.', 1],
-  ['altin', 'Altın Yağmur', 'Gold Rain', 'Rakip düşerken salona altın şeritler yağar.', 1],
-  ['ipler', 'İplere', 'To the Ropes', 'Rakip iplere savrulur, ipler onu geri fırlatır. Yalnızca iplerin yakınında.', 1],
-  ['yildirim', 'Yıldırım', 'Thunderclap', 'Arkasına yıldırım düşer, şok halkası minderi süpürür.', 2],
-  ['gong', 'Son Gong', 'Final Bell', 'Renkler söner, gong üç kez çalar, halkalar mindere yayılır.', 2],
-  ['salter', 'Şalter', 'Blackout', 'Işıklar kesilir; tek bir ışıkta dizleri çözülür.', 2],
-  ['donma', 'Donma Anı', 'Deep Freeze', 'Zaman donar, kamera havada asılı kalan rakibin çevresinde döner.', 3],
-  ['uc_aci', 'Üç Açı', 'Triple Take', 'Son yumruk üç ayrı kameradan yeniden oynar.', 3],
-  ['sessizlik', 'Sessizlik', 'The Hush', 'Ses kesilir, sen arkanı dönersin; rakip düşünce salon patlar.', 3],
+  ['agac', 'Ağaç Devrildi', 'Timber', 'Rakip kaskatı kesilir, kesilmiş ağaç gibi devrilir; minder toz kaldırır.'],
+  ['asansor', 'Asansör', 'Elevator', 'Aparkat rakibi havaya kaldırır; kamera çenesiyle birlikte yükselir.'],
+  ['topac', 'Topaç', 'Spinning Top', 'Kroşe rakibi kendi etrafında döndürür, terler havada yay çizer.'],
+  ['kor', 'Kor Patlaması', 'Ember Burst', 'Yumruk kıvılcım saçar; düştüğü yerde minder kor kor yanar.'],
+  ['altin', 'Altın Yağmur', 'Gold Rain', 'Rakip düşerken salona altın şeritler yağar.'],
+  ['ipler', 'İplere', 'To the Ropes', 'Rakip iplere savrulur, ipler onu geri fırlatır. Yalnızca iplerin yakınında.'],
+  ['yildirim', 'Yıldırım', 'Thunderclap', 'Arkasına yıldırım düşer, şok halkası minderi süpürür.'],
+  ['gong', 'Son Gong', 'Final Bell', 'Renkler söner, gong üç kez çalar, halkalar mindere yayılır.'],
+  ['salter', 'Şalter', 'Blackout', 'Işıklar kesilir; tek bir ışıkta dizleri çözülür.'],
+  ['donma', 'Donma Anı', 'Deep Freeze', 'Zaman donar, kamera havada asılı kalan rakibin çevresinde döner.'],
+  ['uc_aci', 'Üç Açı', 'Triple Take', 'Son yumruk üç ayrı kameradan yeniden oynar.'],
+  ['sessizlik', 'Sessizlik', 'The Hush', 'Ses kesilir, sen arkanı dönersin; rakip düşünce salon patlar.'],
 ];
-// season 0 with free: true belongs to everyone; the others name the pass season they are meant for.
-export const FINISHERS = LIST.map(([id, tr, en, desc, season]) => ({ id, tr, en, desc, free: !season, season: season || null, seconds: SCRIPT[id].len, play: (director, blow) => director.begin(id, blow) }));
+// Colours of the effects, won by knockouts with that very finisher: MASTERY says how many. Looks only.
+export const MASTERY = [10, 25, 50];
+const BLUE = ['Mavi', 0x2A7BFF], PURPLE = ['Mor', 0x9A45FF], GREEN = ['Ye\u015fil', 0x2EE06A], RED = ['K\u0131rm\u0131z\u0131', 0xFF2B2B], PINK = ['Pembe', 0xFF3FA4], GOLD = ['Alt\u0131n', 0xFFB020];
+const TINTS = {
+  kor: [BLUE, GREEN, PURPLE], altin: [RED, BLUE, PURPLE], ipler: [BLUE, RED, GOLD], yildirim: [PURPLE, RED, GOLD], gong: [BLUE, RED, GOLD], salter: [RED, BLUE, GOLD], donma: [PURPLE, GREEN, GOLD],
+  uc_aci: [BLUE, PURPLE, GOLD], sessizlik: [BLUE, PURPLE, GOLD], agac: [GREEN, RED, GOLD], asansor: [BLUE, PURPLE, GOLD], topac: [PINK, BLUE, GOLD],
+};
+export const tintsOf = (id) => TINTS[id].map(([name, color], i) => ({ name, color, at: MASTERY[i] }));
+// free: true belongs to everyone; the others name the first pass season that gives them.
+export const FINISHERS = LIST.map(([id, tr, en, desc]) => [id, tr, en, desc, SEASON_FINISHERS.indexOf(id) + 1]).map(([id, tr, en, desc, season]) => ({ id, tr, en, desc, free: !season, season: season || null, seconds: SCRIPT[id].len, play: (director, blow) => director.begin(id, blow) }));
 export const finisherOf = (id) => FINISHERS.find((f) => f.id === id) || null;
 export const autoFinisher = (kind) => (kind === 'up' ? 'asansor' : kind === 'side' ? 'topac' : 'agac');
 // How the bodies of ordinary knockouts go down: by the blow.
@@ -318,15 +338,17 @@ function toRopes(p, d) { const x = d.x ? (Math.sign(d.x) * 11.2 - p.x) / d.x : 9
 
 const quiet = window.matchMedia('(prefers-reduced-motion: reduce)');
 
+const PLAIN = { agac: 0, asansor: 0, topac: 0, ipler: 0, uc_aci: 0, salter: 0, sessizlik: 1.4 }; // 0: when he lands, otherwise the second
+
 // ---------- the director ----------
 export class Director {
   constructor(ring) {
     this.ring = ring; this.camera = ring.camera; const s = ring.scene; this.motes = new Motes(s); this.paper = new Paper(s); this.rings = new Rings(s); this.bolt = new Bolt(s);
     this.lamps = new Lamps(ring, [this.motes.mesh, this.paper.mesh, this.rings.mesh, this.bolt.mesh]);
-    this.pts = JOINTS.map(V); this.mid = V(); this.eye = V(); this.look = V(); this.to = V(); this.across = V(); this.start = V(); this.boltAt = V(); this.goal = V(); this.right = V(); this.up = V(); this.back = V(); this.shot = {}; this.on = false; this.lingers = false; this.t = 0;
+    this.pts = JOINTS.map(V); this.mid = V(); this.eye = V(); this.look = V(); this.to = V(); this.across = V(); this.start = V(); this.boltAt = V(); this.goal = V(); this.right = V(); this.up = V(); this.back = V(); this.shot = {}; this.on = false; this.lingers = false; this.t = 0; this.own = new THREE.Color(); this.hue = null;
     this.tap = () => { if (this.on && this.t > 0.5) this.skipped = true; };
   }
-  // cast: { winner, rival, others: [{ f, move(x, z) }], layer, tape, hitAt }. blow: { dir, power, kind, turn }. wish: a finisher's id or null.
+  // cast: { winner, rival, others: [{ f, move(x, z) }], layer, tape, hitAt, tints: { id: the place of the worn colour, 1 the first } }. blow: { dir, power, kind, turn }. wish: a finisher's id or null.
   play(cast, blow, wish) {
     const still = quiet.matches; let id = window.__finisher || wish; if (!SCRIPT[id]) id = null;
     this.cast = cast; if (id === 'ipler') { const [far, square] = toRopes(cast.rival.f.root.position, blow.dir); if (far > 2.7 || square < 0.5) id = null; this.flyUp = clamp(far * 1.17, 0.9, 2.8); } if (id === 'uc_aci' && (!cast.tape || still)) id = null;
@@ -335,6 +357,8 @@ export class Director {
   begin(id, blow) {
     const S = this.script = SCRIPT[id], { winner, rival } = this.cast, C = this.shot; this.id = id; this.t = 0; this.on = true; this.skipped = false; this.done = false; this.land = -1; this.rope = -1; this.trauma = 0; this.still = quiet.matches; this.weak = !filmOn();
     this.gone = 0; this.cues = new Set(); this.cut = true; this.take = -2; this.beat = 0; this.sweat = 0; this.moteSlow = 0; this.dustLight = 1; this.party = 0; this.glow = 0.55; this.played = false; this.tape = this.cast.tape; this.hitAt = this.cast.hitAt; this.lingers = false;
+    const t = this.cast.tints && this.cast.tints[id], tint = t ? tintsOf(id)[t - 1] : null; this.hue = tint ? this.own.setHex(tint.color) : null; this.hueCss = tint ? '#' + tint.color.toString(16).padStart(6, '0') : '#E1252B';
+    this.motes.hue = this.hue; this.motes.tint.setRGB(1, 1, 1); if (tint) this.motes.tint.copy(this.hue).lerp(c1.setRGB(1, 1, 1), 0.35).multiplyScalar(1.6); this.paper.paint(this.hue); this.rings.paint(this.hue); this.bolt.paint(this.hue);
     this.motes.max = this.weak ? 60 : MANY; this.motes.clear(); this.paper.clear(); this.rings.clear();
     Object.assign(C, { yaw: 0, el: 0.1, near: 2.6, fill: 0.62, roll: 0, low: 0, lag: 7, upper: 0, dist: 3 });
     this.to.copy(blow.dir).setY(0).normalize(); this.turn = blow.turn || 1; this.start.copy(rival.f.root.position); this.track(); fadeFrom.value = 0;
@@ -377,8 +401,17 @@ export class Director {
   shakeBy(k) { if (!this.still) this.trauma = Math.max(this.trauma, k); }
   sparks(at, n, speed) { this.each(n, () => { const a = R() * TAU, k = speed * (0.35 + R() * R() * 1.1), w = 0.75 * R(); this.motes.add(SPARK, at.x, at.y, at.z, this.to.x * k + Math.cos(a) * w * k, (R() - 0.18) * k * 0.95, this.to.z * k + Math.sin(a) * w * k, 0.35 + R() * 0.5, 0.014 + R() * 0.022); }); }
   dust(x, z, n, speed) { this.each(n, () => { const a = R() * TAU, k = speed * (0.4 + R() * 0.7); this.motes.add(DUST, x + Math.cos(a) * 0.3, 0.07, z + Math.sin(a) * 0.3, Math.cos(a) * k, 0.15 + R() * 0.5, Math.sin(a) * k, 0.6 + R() * 0.7, 0.24 + R() * 0.3); }); }
-  mood(r, g, b, sat) { const m = this.ring.look.mood; m[0] = r; m[1] = g; m[2] = b; m[3] = sat; if (this.weak) { const s = Math.round(sat * 20) / 20; if (s !== this.sat) { this.sat = s; picture.style.filter = s < 1 ? `saturate(${s})` : ''; } } }
-  glaze(r, g, b) { for (const m of this.cast.rival.f.mats) m.emissive.setRGB(r, g, b); }
+  // Borrows a lamp in the script's colour, or in the one the player won.
+  light(o, r, g, b) { this.lamps.lend(o); if (this.hue) o.color.copy(this.hue).lerp(c1.setRGB(1, 1, 1), 0.15); else o.color.setRGB(r, g, b); }
+  // Finishers that show little light of their own get a ring and embers in the won colour where he lands.
+  dyed() {
+    const plain = PLAIN[this.id]; if (!this.hue || plain == null || (plain ? this.t < plain : !after(this, 0)) || !this.once('dyed')) return;
+    this.rings.add(0, this.mid.x, this.mid.z, 3, 1.1, 2.6, 2.6, 2.6); this.rings.add(2, this.mid.x, this.mid.z, 1.9, 1.3, 0.9, 0.9, 0.9);
+    this.each(44, () => { const a = R() * TAU, r = 0.4 + R() * 1.3; this.motes.add(EMBER, this.mid.x + Math.cos(a) * r, 0.06, this.mid.z + Math.sin(a) * r, Math.cos(a) * 0.6, 0.6 + R() * 1.6, Math.sin(a) * 0.6, 0.8 + R() * 0.7, 0.02 + R() * 0.03); });
+    if (plain) { const w = this.cast.winner.f.root.position; this.each(40, () => { const a = R() * TAU; this.motes.add(EMBER, w.x + Math.cos(a) * 0.7, 0.4 + R() * 1.4, w.z + Math.sin(a) * 0.7, Math.cos(a) * 0.5, 0.5 + R() * 1.3, Math.sin(a) * 0.5, 0.9 + R() * 0.6, 0.012 + R() * 0.02); }); }
+  }
+  mood(r, g, b, sat) { if (this.hue) { const k = Math.max(r, g, b) - Math.min(r, g, b), H = this.hue, a = (H.r + H.g + H.b) / 3; sat = Math.max(sat, 0.5); r = 1 + (H.r - a) * k; g = 1 + (H.g - a) * k; b = 1 + (H.b - a) * k; } const m = this.ring.look.mood; m[0] = r; m[1] = g; m[2] = b; m[3] = sat; if (this.weak) { const s = Math.round(sat * 20) / 20; if (s !== this.sat) { this.sat = s; picture.style.filter = s < 1 ? `saturate(${s})` : ''; } } }
+  glaze(r, g, b) { if (this.hue) { const k = Math.max(r, g, b); r = this.hue.r * k; g = this.hue.g * k; b = this.hue.b * k; } for (const m of this.cast.rival.f.mats) m.emissive.setRGB(r, g, b); }
   // ---------- the frame around the picture ----------
   open() {
     if (!this.cine) {
@@ -389,7 +422,7 @@ export class Director {
         <span style="display:block;font-weight:700;font-size:17px;letter-spacing:1.5px;color:#F4F4F6;line-height:18px"></span><span style="display:block;font-weight:800;font-size:46px;line-height:42px;color:#E1252B"></span></div>`;
       [this.top, this.bottom, this.white, this.plate] = el.children; [this.name, this.word] = this.plate.children; this.plate.lang = 'tr';
     }
-    (this.cast.layer || document.body).appendChild(this.cine); const f = finisherOf(this.id); this.name.textContent = f.tr; this.word.textContent = this.cast.word || 'NAKAVT'; this.white.style.opacity = 0; this.bars = -1; this.sat = 1;
+    (this.cast.layer || document.body).appendChild(this.cine); const f = finisherOf(this.id); this.name.textContent = f.tr; this.word.textContent = this.cast.word || 'NAKAVT'; this.word.style.color = this.hueCss; this.white.style.opacity = 0; this.bars = -1; this.sat = 1;
     this.plate.style.opacity = 0; this.plate.style.transform = 'translateX(-18px)';
   }
   flash(k, sec) { if (this.still || this.flashed) return; this.flashed = sec; this.flashT = 0; this.flashK = k; }
@@ -409,7 +442,7 @@ export class Director {
     const S = this.script, f = this.fall, t = this.t; this.track();
     if (f.hit > 0) { const v = f.hit; f.hit = 0; if (this.land < 0) { this.land = t; if (S !== SCRIPT.agac && S !== SCRIPT.yildirim) { sfx.body(clamp(v / 4, 0.5, 1)); this.shakeBy(clamp(v * 0.06, 0.12, 0.28)); this.dust(this.mid.x, this.mid.z, 14, 1.3); } } else if (v > 1.4 && t > this.land + 0.12 && this.once('second')) sfx.body(0.45); }
     if (this.cast.hold) this.cast.hold();
-    if (S.play) S.play(this, t);
+    if (S.play) S.play(this, t); this.dyed();
     const L = this.ring.look; L.glow = this.glow; this.lamps.hall(); if (this.party) this.ring.hall.party.value = Math.max(excite, this.party);
     const r = f.rope, G = this.ring.ropeGive.value; if (r.on > 0) { this.ring.ropeAt.value.set(r.x, r.y || 0.95, r.z); G.set(r.nx * r.on, r.nz * r.on); this.ropeT = 0; } else if (G.lengthSq() > 1e-6) { this.ropeT += this.gdt; const k = Math.exp(-5 * this.ropeT) * Math.cos(this.ropeT * 34); G.set(this.ropeN0(r.nx) * 0.2 * k, this.ropeN0(r.nz) * 0.2 * k); if (this.ropeT > 1) G.set(0, 0); }
     this.fly(this.rdt, this.gdt); this.film(); this.frame();
