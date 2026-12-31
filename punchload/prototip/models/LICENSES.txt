@@ -1,0 +1,38 @@
+Punchload: licences of the people in models/people, img/people, img/hero, img/rivals, img/album and img/story
+============================================================================================================
+
+1. Heads, faces and hair: Microsoft Rocketbox avatar library
+   https://github.com/microsoft/Microsoft-Rocketbox
+   Changed by us: only the heads are used; cut at the neck, fitted to our own bodies, some faces combined with another
+   head or given another skin tone, pictures made smaller, three facial expressions kept.
+
+MIT License
+
+Copyright (c) 2020 Microsoft
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+2. Bodies, skin and shoes: MakeHuman community assets, CC0 1.0 (public domain)
+   http://www.makehumancommunity.org   https://creativecommons.org/publicdomain/zero/1.0/
+   Clothes, boots and tattoos: made for Punchload.
+
+3. The man (FighterA), the woman (FighterD), the referee and the coach in models/original: made and supplied by the
+   game's owner; they are not part of the licences above.
+
+The heads and bodies are written by the scripts in kaynak/yuzler (project files): body.py, batch.py, shots.py, album.py.

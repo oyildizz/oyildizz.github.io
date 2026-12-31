@@ -4,7 +4,7 @@ import {
   TUNE, PASS_TIERS, PASS_POINTS_PER_TIER, passReward, passLook, outfitColors, seasonSet, isCosmetic, OUTFIT_TIERS, SEASON_MAIN, HIT_TINTS, ALBUM_KEYS, MOODS, MOOD_GOLD, MOOD_GEMS, SURPRISE_GEMS, GYM_STATS, DAILY, CARDS, crowdLooks, rivalLook, playerLook, OUTFITS, PLAYER_BUILDS, START_KIT, rivalType,
   GEAR_MAX_LEVEL, gearGrow, PIGGY, WEEKLY, today, dayNo, month, seasonNo, seasonDaysLeft,
 } from './data.js';
-import { THREE, startLoop, facePicture, loadCore, manager, Showcase, PEOPLE, ORIGINALS, KIT_COLORS, view, renderer, preloadBody, loadRingAssets } from './engine.js';
+import { THREE, startLoop, facePicture, loadCore, manager, Showcase, PEOPLE, ORIGINALS, KIT_COLORS, view, renderer, preloadBody, loadRingAssets, loadStand } from './engine.js';
 import { Fight, warmUp } from './fight.js';
 import { sfx, unlockAudio, setSound, setMusic, playMusic, fetchSounds, soundState } from './sfx.js';
 import * as story from './story.js';
@@ -488,7 +488,7 @@ screens.character = async ({ first } = {}) => {
   const AT = (S.sl + 104 + S.W - S.sr - 24 - 372) / 2 / S.W; // the middle of the room between the rail and the panel
   const any = (a) => a[Math.floor(Math.random() * a.length)];
   const draft = { model: save.model, paint: { ...(save.paint || {}) }, kit: { ...START_KIT, ...(save.kit || {}) }, nick: save.nick || any(NICKS) };
-  const woman = () => draft.model === 'FighterD';
+  const woman = () => !!born().woman;
   // The uploaded fighters in their own clothes: the parts they were made with, each "as made" until a colour is picked.
   const asMade = () => !!ORIGINALS[draft.model] && draft.kit.top === 'own', born = () => PEOPLE[draft.model] || ORIGINALS[draft.model];
   const STEPS = [['fighter', 'glove'], ['body', 'dumbbell'], ['head', 'spark'], ['outfit', 'robe']];
@@ -510,7 +510,7 @@ screens.character = async ({ first } = {}) => {
   };
   const wears = () => OUTFITS.filter((o) => !(woman() && o === 'vest'));
   const PAGE = {
-    fighter: () => `<div class="lk-grid">${MODELS.map((m) => `<button class="lk-face ${draft.model === m.id ? 'on' : ''}" data-model="${m.id}"><img src="./img/hero/${m.id}.webp" alt=""><span class="num">${T('character.name.' + m.id)}</span></button>`).join('')}</div>`,
+    fighter: () => `<div class="lk-who"><span class="lbl red">${T('character.from.' + draft.model)} · ${T('character.stance.' + draft.model)}</span><span class="small">${T('character.line.' + draft.model)}</span></div><div class="lk-grid" id="lkgrid">${MODELS.map((m) => `<button class="lk-face ${draft.model === m.id ? 'on' : ''}" data-model="${m.id}"><img src="./img/hero/${m.id}.webp" alt=""><span class="num">${T('character.name.' + m.id)}</span></button>`).join('')}</div>`,
     body: () => `<div class="lbl muted">${T('character.build.title')}</div>
       <div class="lk-builds">${PLAYER_BUILDS.map((b) => `<button class="lk-build ${draft.kit.build === b ? 'on' : ''}" data-build="${b}"><img src="./img/hero/build-${b}.webp" alt=""><span class="rail-lbl">${T('character.build.' + b)}</span></button>`).join('')}</div>
       <div class="small">${T('character.build.note')}</div>
@@ -522,10 +522,11 @@ screens.character = async ({ first } = {}) => {
   const body = () => {
     ui.querySelectorAll('[data-step]').forEach((el) => el.classList.toggle('on', el.dataset.step === step));
     const box = $('#lk');
-    box.className = 'pg-' + step; box.innerHTML = PAGE[step]();
+    const at = $('#lkgrid') ? $('#lkgrid').scrollTop : null; box.className = 'pg-' + step; box.innerHTML = PAGE[step]();
+    const grid = $('#lkgrid'); if (grid) { if (at != null) grid.scrollTop = at; const el = grid.querySelector('.on'); if (el && (at == null || el.offsetTop < grid.scrollTop || el.offsetTop + el.offsetHeight > grid.scrollTop + grid.clientHeight)) grid.scrollTop = el.offsetTop - grid.clientHeight / 2 + el.offsetHeight / 2; }
     const big = $('#bigname', bg); if (big) { big.style.left = (AT * 100) + '%'; big.innerHTML = T('character.name.' + draft.model).split(' ').map((w) => `<span>${w}</span>`).join(''); }
     const pick = (sel, fn) => on(sel, 'click', (e, el) => { fn(el); body(); preview(); }, box);
-    pick('[data-model]', (el) => { draft.model = el.dataset.model; if (woman() && draft.kit.top === 'vest') draft.kit.top = 'bare'; });
+    pick('[data-model]', (el) => { if (draft.model !== el.dataset.model) view3.set(Math.PI + 0.3); draft.model = el.dataset.model; if (woman() && draft.kit.top === 'vest') draft.kit.top = 'bare'; });
     pick('[data-build]', (el) => { draft.kit.build = el.dataset.build; });
     pick('[data-ink]', (el) => { draft.kit.ink = !!el.dataset.ink; });
     pick('[data-wear]', (el) => { draft.kit.top = el.dataset.wear; });
@@ -557,15 +558,23 @@ screens.character = async ({ first } = {}) => {
   const glove = GLOVES.find((g) => g.id === save.glove) || GLOVES[0], lookOf = (model) => ({ ...playerLook({ paint: paint(), kit: draft.kit }), gear: glove.icon, ...HERO });
   const preview = async () => {
     showKey = '';
-    const model = draft.model, late = setTimeout(() => { const el = ui.querySelector(`[data-model="${model}"]`); if (el) el.classList.add('wait'); }, 120);
-    try { await show.setFighter(model, lookOf(model)); } catch (e) { toast(T('app.loading.failed')); } finally { clearTimeout(late); const el = ui.querySelector('.lk-face.wait'); if (el) el.classList.remove('wait'); }
-    if (current !== 'character') return;
+    const model = draft.model;
+    try { await show.setFighter(model, lookOf(model), shown); } catch (e) { toast(T('app.loading.failed')); } 
+    if (current !== 'character' || model !== draft.model) return;
     view3.set();
-    if (!shown) { shown = true; show.framing(VIEW[step], AT); show.activate(); }
+    if (!shown) { shown = true; show.framing(VIEW[step], AT); show.activate(); } else nearby();
+  };
+  let ahead = 0;
+  const nearby = async () => {
+    const turn = ++ahead, i = MODELS.findIndex((m) => m.id === draft.model), near = [1, -1, 3, -3, 2, -2].map((d) => MODELS[i + d]).filter(Boolean);
+    await sleep(350);
+    for (const m of near) { if (turn !== ahead || current !== 'character') return; await preloadBody(m.id).catch(() => {}); }
+    if (near[0] && turn === ahead && current === 'character') await show.ready(near[0].id, lookOf(near[0].id)).catch(() => {});
   };
   body(); await preview();
-  // The other fighters get ready while the player looks around, so a tap shows them at once.
-  for (const m of MODELS) { if (current !== 'character') return; if (m.id !== draft.model) await show.ready(m.id, lookOf(m.id)).catch(() => {}); }
+  // Every fighter's standing picture comes first, then the files of the ones next to the picked one, then one is built ahead.
+  await Promise.all(MODELS.map((m) => loadStand(m.id).catch(() => {})));
+  nearby();
 };
 
 // ---------- lobby ----------
@@ -1978,7 +1987,7 @@ screens.settings = () => {
 
 // ---------- profile ----------
 screens.profile = async () => {
-  for (const m of MODELS) preloadBody(m.id).catch(() => {}); // "edit" is one tap away: every fighter is here by then
+  for (const m of MODELS) loadStand(m.id).catch(() => {}); // "edit" is one tap away: every fighter's picture is here by then
   backdrop('look');
   const AT = (S.sl + 64 + S.W - S.sr - 24 - 432) / 2 / S.W; // a little right of the middle, clear of the title
   const big = $('#bigname', bg); big.style.left = AT * 100 + '%'; big.innerHTML = esc(save.nick).split(' ').map((w) => `<span>${w}</span>`).join('');

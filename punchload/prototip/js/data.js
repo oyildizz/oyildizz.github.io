@@ -21,15 +21,15 @@ export const PAL = {
 export const LEAGUE_COUNT = 6;
 export const LEVELS_PER_LEAGUE = 10;
 export const CHAMPION_MODEL = ['ChampionIstanbul', 'ChampionBerlin', 'ChampionRio', 'ChampionMarseille', null, null];
-// Every named rival is a person of their own: a body of people.js in their own colours (RIVAL_KIT).
+// Every named rival is a person of their own: a head and a body of roster.js in their own colours (RIVAL_KIT).
 // Ids: <city>_<place in CITY_NAMES>; Dewi and Kerem are the champions of Jakarta and the island.
 export const RIVAL_BODY = {
-  '0_0': 'RivalStreet', '0_1': 'ChampionMarseille', '0_2': 'RivalNorth', '0_3': 'RivalRuby', '0_4': 'RivalFreya', '0_5': 'RivalRuby',
-  '1_0': 'RivalVeteran', '1_1': 'ChampionBerlin', '1_2': 'RivalNorth', '1_3': 'RivalFreya', '1_4': 'RivalRuby', '1_5': 'RivalFreya',
-  '2_0': 'ChampionRio', '2_1': 'ChampionMarseille', '2_2': 'ChampionRio', '2_3': 'RivalNoor', '2_4': 'RivalRuby', '2_5': 'RivalNoor',
-  '3_0': 'RivalStreet', '3_1': 'RivalNorth', '3_2': 'RivalVeteran', '3_3': 'RivalRuby', '3_4': 'RivalFreya', '3_5': 'RivalNoor',
-  '4_0': 'ChampionIstanbul', '4_1': 'RivalEast', '4_2': 'RivalEast', '4_3': 'RivalMei', '4_4': 'RivalMei', '4_5': 'RivalMei',
-  Dewi: 'RivalMei', Kerem: 'ChampionBerlin', Armored: 'ChampionMarseille', Elite: 'RivalVeteran',
+  '0_0': 'Emre', '0_1': 'Kemal', '0_2': 'Burak', '0_3': 'Aylin', '0_4': 'Selin', '0_5': 'Zeynep',
+  '1_0': 'Lukas', '1_1': 'Felix', '1_2': 'Leon', '1_3': 'Lena', '1_4': 'Mia', '1_5': 'Hannah',
+  '2_0': 'Rafael', '2_1': 'Bruno', '2_2': 'Caio', '2_3': 'Larissa', '2_4': 'Camila', '2_5': 'Beatriz',
+  '3_0': 'Yanis', '3_1': 'Mathis', '3_2': 'Sofiane', '3_3': 'Nadia', '3_4': 'Lea', '3_5': 'Ines',
+  '4_0': 'Budi', '4_1': 'Rizky', '4_2': 'Agus', '4_3': 'Putri', '4_4': 'Sari', '4_5': 'Wulan',
+  Dewi: 'Dewi', Kerem: 'Kerem', Armored: 'Armored', Elite: 'Elite',
 };
 // What kind of fighter each of them is: the build of the body (builds.js) and the way they stand and move (motion.js).
 const TYPE_LOOK = {
@@ -50,7 +50,8 @@ export const typeLook = (type) => TYPE_LOOK[type] || TYPE_LOOK.boxer;
 // The player's own fighter, as picked on the character screen; without a save the one every new player starts with.
 export const playerLook = (s) => {
   const kit = (s && s.kit) || START_KIT, paint = (s && s.paint) || null;
-  return { build: kit.build || 'athlete', stance: 'boxer', kit: { top: kit.top, ink: kit.ink, colors: paint || {} } };
+  const who = MODELS.find((m) => s && m.id === s.model);
+  return { build: kit.build || 'athlete', stance: who ? who.stance : 'boxer', kit: { top: kit.top, ink: kit.ink, colors: paint || {} } };
 };
 export const CHAMPION_LOOK = [null, null, null, null, 'Dewi', 'Kerem'];
 // A crowd's plain fighters are the city's lean men, the quick ones its women; the armored one reads the same everywhere.
@@ -58,46 +59,46 @@ export const crowdLooks = (city) => ({
   normal: [0, 1, 2].map((i) => city + '_' + i).filter((id) => RIVAL_TYPE[id] !== 'tank'),
   fast: [3, 4, 5].map((i) => city + '_' + i), armored: ['Armored'],
 });
-// What each of them wears. head: a shaved scalp, a denser or a missing beard.
+// What each of them wears. Skin and hair are their own.
 const RIVAL_KIT = {
-  '0_0': { top: 'bare', ink: false, colors: { skin: 0xCF9A72, hair: 0x2A1B14, top: 0x1B1B20, bottom: 0xB3121C, trim: 0xEDEDF0, boot: 0x17171B } },
-  '0_1': { top: 'own', ink: true, colors: { skin: 0xD39B74, hair: 0x17110E, top: 0x2B2A2E, bottom: 0x5B1218, trim: 0xEDEDF0, boot: 0x17171B } },
-  '0_2': { top: 'vest', ink: false, colors: { skin: 0xDCA684, hair: 0x2A1B14, top: 0x8E1418, bottom: 0x1B1B20, trim: 0xEDEDF0, boot: 0x17171B }, head: { beard: 0.8 } },
-  '0_3': { top: 'bare', ink: false, colors: { skin: 0xE2AE88, hair: 0x2A1712, top: 0xB3121C, bottom: 0x1B1B20, trim: 0xEDEDF0, boot: 0x17171B } },
-  '0_4': { top: 'bare', ink: false, colors: { skin: 0xD8A07A, hair: 0x1C1411, top: 0xE6E4EA, bottom: 0xA3131B, trim: 0x1B1B20, boot: 0x17171B } },
-  '0_5': { top: 'bare', ink: true, colors: { skin: 0xE9B696, hair: 0x5A2A1A, top: 0x1B1B20, bottom: 0x8E1418, trim: 0xE0A92E, boot: 0xE8E6EE } },
-  '1_0': { top: 'bare', ink: false, colors: { skin: 0xE2AE88, hair: 0x8A8783, top: 0x2B3F73, bottom: 0x24262E, trim: 0xE0A92E, boot: 0x17171B } },
-  '1_1': { top: 'vest', ink: false, colors: { skin: 0xF0C4A4, hair: 0xB98A4C, top: 0xE0A92E, bottom: 0x24262E, trim: 0x9FB2C8, boot: 0xE8E6EE } },
-  '1_2': { top: 'bare', ink: true, colors: { skin: 0xE8B897, hair: 0xC79B55, top: 0x2A2D36, bottom: 0x31518A, trim: 0xE0A92E, boot: 0xE8E6EE } },
-  '1_3': { top: 'bare', ink: false, colors: { skin: 0xEBBB9C, hair: 0xD9B26A, top: 0x31518A, bottom: 0x24262E, trim: 0xE0A92E, boot: 0xE8E6EE } },
-  '1_4': { top: 'bare', ink: false, colors: { skin: 0xEBBB9C, hair: 0xC79B55, top: 0x24262E, bottom: 0x3B5BA5, trim: 0xE8E6EE, boot: 0x17171B } },
-  '1_5': { top: 'bare', ink: true, colors: { skin: 0xE2AE88, hair: 0x7A3A1E, top: 0x2B3F73, bottom: 0xE0A92E, trim: 0x24262E, boot: 0x17171B } },
-  '2_0': { top: 'bare', ink: true, colors: { skin: 0x8F5B3A, hair: 0x15110F, top: 0x0E8A4C, bottom: 0xE7C531, trim: 0xE8E6EE, boot: 0x17171B } },
-  '2_1': { top: 'bare', ink: false, colors: { skin: 0x9A6440, hair: 0x15110F, top: 0x1C6FB5, bottom: 0xE7C531, trim: 0xE8E6EE, boot: 0x17171B }, head: { beard: 0.8, shaved: true } },
-  '2_2': { top: 'bare', ink: false, colors: { skin: 0x5A3826, hair: 0x15110F, top: 0x0E8A4C, bottom: 0x1C6FB5, trim: 0xE7C531, boot: 0x17171B }, head: { hair: null, scalp: 0.6 } },
-  '2_3': { top: 'bare', ink: false, colors: { skin: 0x8F5B3A, hair: 0x15110F, top: 0xE7C531, bottom: 0x0E8A4C, trim: 0x1C6FB5, boot: 0x17171B } },
-  '2_4': { top: 'bare', ink: false, colors: { skin: 0xB57A50, hair: 0x2A1712, top: 0x0E8A4C, bottom: 0xE7C531, trim: 0xE8E6EE, boot: 0xE8E6EE } },
-  '2_5': { top: 'bare', ink: true, colors: { skin: 0x64402B, hair: 0x3A2116, top: 0x1C6FB5, bottom: 0x23303C, trim: 0xE7C531, boot: 0x17171B } },
-  '3_0': { top: 'bare', ink: true, colors: { skin: 0xB57A50, hair: 0x15110F, top: 0xE8E6EE, bottom: 0x1E4A7A, trim: 0xE8E6EE, boot: 0xE8E6EE }, head: { beard: 0.85 } },
-  '3_1': { top: 'vest', ink: false, colors: { skin: 0xF0C4A4, hair: 0x7A4A22, top: 0xE8E6EE, bottom: 0x4FA8D8, trim: 0x1E2D4A, boot: 0xE8E6EE } },
-  '3_2': { top: 'vest', ink: false, colors: { skin: 0xB57A50, hair: 0x2A2420, top: 0x4FA8D8, bottom: 0xE8E6EE, trim: 0x4FA8D8, boot: 0xE8E6EE } },
-  '3_3': { top: 'bare', ink: false, colors: { skin: 0xCF9A72, hair: 0x15110F, top: 0xE8E6EE, bottom: 0x1E2D4A, trim: 0x4FA8D8, boot: 0x17171B } },
-  '3_4': { top: 'bare', ink: false, colors: { skin: 0xF0C4A4, hair: 0xB07A3C, top: 0x1E2D4A, bottom: 0x4FA8D8, trim: 0xE8E6EE, boot: 0xE8E6EE } },
-  '3_5': { top: 'bare', ink: false, colors: { skin: 0x9A6440, hair: 0x15110F, top: 0x4FA8D8, bottom: 0xE8E6EE, trim: 0x1E2D4A, boot: 0xE8E6EE } },
-  '4_0': { top: 'bare', ink: true, colors: { skin: 0xB57A50, hair: 0x15110F, top: 0x7A1F2A, bottom: 0x3A2A20, trim: 0xD79A35, boot: 0x17171B } },
-  '4_1': { top: 'bare', ink: true, colors: { skin: 0xB57A50, hair: 0x15110F, top: 0x5A1520, bottom: 0xD79A35, trim: 0x12695F, boot: 0x17171B } },
-  '4_2': { top: 'own', ink: false, colors: { skin: 0xA66E48, hair: 0x15110F, top: 0x2A2420, bottom: 0x12695F, trim: 0xD79A35, boot: 0x17171B }, head: { hair: null, scalp: 0.7, beard: 0.5 } },
-  '4_3': { top: 'bare', ink: false, colors: { skin: 0xC98F68, hair: 0x17120F, top: 0x12695F, bottom: 0xD79A35, trim: 0x7A1F2A, boot: 0x17171B } },
-  '4_4': { top: 'bare', ink: true, colors: { skin: 0xCF9A72, hair: 0x3A1C14, top: 0xD79A35, bottom: 0x12695F, trim: 0x7A1F2A, boot: 0x17171B } },
-  '4_5': { top: 'bare', ink: false, colors: { skin: 0xB57A50, hair: 0x17120F, top: 0x7A1F2A, bottom: 0x3A2A20, trim: 0xD79A35, boot: 0x17171B } },
-  'Dewi': { top: 'bare', ink: true, colors: { skin: 0xB57A50, hair: 0x15110F, top: 0x0F5A48, bottom: 0x101513, trim: 0xE0AE3C, boot: 0x17171B } },
-  'Kerem': { top: 'bare', ink: true, colors: { skin: 0xD8A583, hair: 0x1A1412, top: 0x0E0E11, bottom: 0x17171B, trim: 0xC9952E, boot: 0x17171B }, head: { beard: 0.95 } },
-  'Armored': { top: 'vest', ink: true, colors: { skin: 0xB57A50, hair: 0x15110F, top: 0x3A3D46, bottom: 0x24262E, trim: 0x9FB2C8, boot: 0x17171B } },
-  'Elite': { top: 'bare', ink: true, colors: { skin: 0xE2AE88, hair: 0x2A2420, top: 0x5A1218, bottom: 0xD9A038, trim: 0xE8E6EE, boot: 0x17171B } },
-  'ChampionIstanbul': { top: 'bare', ink: false, colors: { skin: 0xD8A583, hair: 0x2A1C15, top: 0x1B1B20, bottom: 0x5B1218, trim: 0xE8B04B, boot: 0x17171B } },
-  'ChampionBerlin': { top: 'bare', ink: true, colors: { skin: 0xE8B897, hair: 0xA9783F, top: 0x24262E, bottom: 0x24262E, trim: 0xE0A92E, boot: 0x17171B } },
-  'ChampionRio': { top: 'bare', ink: true, colors: { skin: 0x7C4B30, hair: 0x15110F, top: 0x0E8A4C, bottom: 0x0E8A4C, trim: 0xE7C531, boot: 0xE8E6EE } },
-  'ChampionMarseille': { top: 'own', ink: true, colors: { skin: 0xC98F68, hair: 0x17110E, top: 0x1E2D4A, bottom: 0x1E2D4A, trim: 0xE8E6EE, boot: 0x17171B } },
+  '0_0': { top: 'bare', ink: false, colors: { top: 0x1B1B20, bottom: 0xB3121C, trim: 0xEDEDF0, boot: 0x17171B } },
+  '0_1': { top: 'own', ink: true, colors: { top: 0x2B2A2E, bottom: 0x5B1218, trim: 0xEDEDF0, boot: 0x17171B } },
+  '0_2': { top: 'vest', ink: false, colors: { top: 0x8E1418, bottom: 0x1B1B20, trim: 0xEDEDF0, boot: 0x17171B } },
+  '0_3': { top: 'bare', ink: false, colors: { top: 0xB3121C, bottom: 0x1B1B20, trim: 0xEDEDF0, boot: 0x17171B } },
+  '0_4': { top: 'bare', ink: false, colors: { top: 0xE6E4EA, bottom: 0xA3131B, trim: 0x1B1B20, boot: 0x17171B } },
+  '0_5': { top: 'bare', ink: true, colors: { top: 0x1B1B20, bottom: 0x8E1418, trim: 0xE0A92E, boot: 0xE8E6EE } },
+  '1_0': { top: 'bare', ink: false, colors: { top: 0x2B3F73, bottom: 0x24262E, trim: 0xE0A92E, boot: 0x17171B } },
+  '1_1': { top: 'vest', ink: false, colors: { top: 0xE0A92E, bottom: 0x24262E, trim: 0x9FB2C8, boot: 0xE8E6EE } },
+  '1_2': { top: 'bare', ink: true, colors: { top: 0x2A2D36, bottom: 0x31518A, trim: 0xE0A92E, boot: 0xE8E6EE } },
+  '1_3': { top: 'bare', ink: false, colors: { top: 0x31518A, bottom: 0x24262E, trim: 0xE0A92E, boot: 0xE8E6EE } },
+  '1_4': { top: 'bare', ink: false, colors: { top: 0x24262E, bottom: 0x3B5BA5, trim: 0xE8E6EE, boot: 0x17171B } },
+  '1_5': { top: 'bare', ink: true, colors: { top: 0x2B3F73, bottom: 0xE0A92E, trim: 0x24262E, boot: 0x17171B } },
+  '2_0': { top: 'bare', ink: true, colors: { top: 0x0E8A4C, bottom: 0xE7C531, trim: 0xE8E6EE, boot: 0x17171B } },
+  '2_1': { top: 'bare', ink: false, colors: { top: 0x1C6FB5, bottom: 0xE7C531, trim: 0xE8E6EE, boot: 0x17171B } },
+  '2_2': { top: 'bare', ink: false, colors: { top: 0x0E8A4C, bottom: 0x1C6FB5, trim: 0xE7C531, boot: 0x17171B } },
+  '2_3': { top: 'bare', ink: false, colors: { top: 0xE7C531, bottom: 0x0E8A4C, trim: 0x1C6FB5, boot: 0x17171B } },
+  '2_4': { top: 'bare', ink: false, colors: { top: 0x0E8A4C, bottom: 0xE7C531, trim: 0xE8E6EE, boot: 0xE8E6EE } },
+  '2_5': { top: 'bare', ink: true, colors: { top: 0x1C6FB5, bottom: 0x23303C, trim: 0xE7C531, boot: 0x17171B } },
+  '3_0': { top: 'bare', ink: true, colors: { top: 0xE8E6EE, bottom: 0x1E4A7A, trim: 0xE8E6EE, boot: 0xE8E6EE } },
+  '3_1': { top: 'vest', ink: false, colors: { top: 0xE8E6EE, bottom: 0x4FA8D8, trim: 0x1E2D4A, boot: 0xE8E6EE } },
+  '3_2': { top: 'vest', ink: false, colors: { top: 0x4FA8D8, bottom: 0xE8E6EE, trim: 0x4FA8D8, boot: 0xE8E6EE } },
+  '3_3': { top: 'bare', ink: false, colors: { top: 0xE8E6EE, bottom: 0x1E2D4A, trim: 0x4FA8D8, boot: 0x17171B } },
+  '3_4': { top: 'bare', ink: false, colors: { top: 0x1E2D4A, bottom: 0x4FA8D8, trim: 0xE8E6EE, boot: 0xE8E6EE } },
+  '3_5': { top: 'bare', ink: false, colors: { top: 0x4FA8D8, bottom: 0xE8E6EE, trim: 0x1E2D4A, boot: 0xE8E6EE } },
+  '4_0': { top: 'bare', ink: true, colors: { top: 0x7A1F2A, bottom: 0x3A2A20, trim: 0xD79A35, boot: 0x17171B } },
+  '4_1': { top: 'bare', ink: true, colors: { top: 0x5A1520, bottom: 0xD79A35, trim: 0x12695F, boot: 0x17171B } },
+  '4_2': { top: 'own', ink: false, colors: { top: 0x2A2420, bottom: 0x12695F, trim: 0xD79A35, boot: 0x17171B } },
+  '4_3': { top: 'bare', ink: false, colors: { top: 0x12695F, bottom: 0xD79A35, trim: 0x7A1F2A, boot: 0x17171B } },
+  '4_4': { top: 'bare', ink: true, colors: { top: 0xD79A35, bottom: 0x12695F, trim: 0x7A1F2A, boot: 0x17171B } },
+  '4_5': { top: 'bare', ink: false, colors: { top: 0x7A1F2A, bottom: 0x3A2A20, trim: 0xD79A35, boot: 0x17171B } },
+  'Dewi': { top: 'bare', ink: true, colors: { top: 0x0F5A48, bottom: 0x101513, trim: 0xE0AE3C, boot: 0x17171B } },
+  'Kerem': { top: 'bare', ink: true, colors: { top: 0x0E0E11, bottom: 0x17171B, trim: 0xC9952E, boot: 0x17171B } },
+  'Armored': { top: 'vest', ink: true, colors: { top: 0x3A3D46, bottom: 0x24262E, trim: 0x9FB2C8, boot: 0x17171B } },
+  'Elite': { top: 'bare', ink: true, colors: { top: 0x5A1218, bottom: 0xD9A038, trim: 0xE8E6EE, boot: 0x17171B } },
+  'ChampionIstanbul': { top: 'bare', ink: false, colors: { top: 0x1B1B20, bottom: 0x5B1218, trim: 0xE8B04B, boot: 0x17171B } },
+  'ChampionBerlin': { top: 'bare', ink: true, colors: { top: 0x24262E, bottom: 0x24262E, trim: 0xE0A92E, boot: 0x17171B } },
+  'ChampionRio': { top: 'bare', ink: true, colors: { top: 0x0E8A4C, bottom: 0x0E8A4C, trim: 0xE7C531, boot: 0xE8E6EE } },
+  'ChampionMarseille': { top: 'own', ink: true, colors: { top: 0x1E2D4A, bottom: 0x1E2D4A, trim: 0xE8E6EE, boot: 0x17171B } },
 };
 // Everything makeFighter needs to draw a rival. `model`: the body of a champion who has one of their own.
 export const rivalLook = (id, model) => { const kit = RIVAL_KIT[id || model] || null; return { name: id ? RIVAL_BODY[id] : model, opts: { ...typeLook(rivalType(id, model)), kit, head: kit && kit.head || null } }; };
@@ -117,9 +118,15 @@ export const CITY_TINTS = [
   [0xC9862E, 0x8C5A1C, 0xD9A548, 0x6B4416],
   [0x5A5A66, 0x2A2833, 0x3E3E48, 0x7A7A86],
 ];
+// Who the player can be. The first two are the owner's own characters. stance: how they stand and move (motion.js), looks only.
 export const MODELS = [
-  { id: 'FighterA', face: '0_0' }, { id: 'FighterD', face: '0_3' }, { id: 'ChampionBerlin', face: '2_0' },
-  { id: 'ChampionRio', face: '1_2' }, { id: 'ChampionIstanbul', face: '1_0' }, { id: 'ChampionMarseille', face: '0_1' },
+  { id: 'FighterA', stance: 'boxer' }, { id: 'FighterD', stance: 'boxer' }, { id: 'ChampionBerlin', stance: 'boxer' },
+  { id: 'ChampionRio', stance: 'quick' }, { id: 'ChampionIstanbul', stance: 'tank' }, { id: 'ChampionMarseille', stance: 'brawler' },
+  { id: 'Panter', stance: 'quick' }, { id: 'Buz', stance: 'tall' }, { id: 'Kasirga', stance: 'quick' },
+  { id: 'Horoz', stance: 'boxer' }, { id: 'Alev', stance: 'brawler' }, { id: 'Kobra', stance: 'boxer' },
+  { id: 'Tilki', stance: 'quick' }, { id: 'Kaplan', stance: 'brawler' }, { id: 'Celik', stance: 'tank' },
+  { id: 'Marti', stance: 'tall' }, { id: 'Yildirim', stance: 'boxer' }, { id: 'Balyoz', stance: 'brawler' },
+  { id: 'Ari', stance: 'quick' }, { id: 'Kartal', stance: 'boxer' }, { id: 'Kurt', stance: 'tank' },
 ];
 // Colours the player can pick for each part of the body.
 const KIT = [0xB3121C, 0xFF9500, 0xE7C531, 0x0E8A4C, 0x3DA89F, 0x1C6FB5, 0x6B3FA0, 0xD94F8A, 0xE8E6EE, 0x1B1B20];
