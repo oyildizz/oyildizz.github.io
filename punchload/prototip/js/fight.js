@@ -3,6 +3,8 @@
 import { THREE, Ring, FaceOff, facePicture, drawHidden, makeFighter, preloadBody, slowMo, view } from './engine.js';
 import { TUNE, punchPower, playerHealth, rivalHealth, CARDS, T, levelInfo, GLOVES, WEAPONS, SKILLS, gearPower, passLook, RIVAL_BODY, crowdLooks, rivalLook, playerLook } from './data.js';
 import { sfx } from './sfx.js';
+import { Director, Tape, FINISHERS, fallStyle } from './finishers.js';
+export { FINISHERS };
 
 const R = TUNE.rival;
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -15,11 +17,12 @@ const FACE_TIME = 2.3; // seconds of the face-off picture
 let faceOff = null;
 let ring = null;
 export function getRing() { if (!ring) ring = new Ring(); return ring; }
+const director = (r) => r.director || (r.director = new Director(r)); // made with the ring, so its shaders are ready long before the last blow
 let warmed = null; // kept: throwing it away would throw its shaders away too
 // Everything a first fight would otherwise prepare while the player waits, one piece at a time.
 export async function warmUp(model, opts, others) {
   const r = getRing(), breath = () => new Promise((res) => setTimeout(res, 30));
-  await r.build();
+  await r.build(); director(r);
   const f = warmed = await makeFighter(model, opts);
   faceOff = faceOff || new FaceOff();
   for (const [scene, camera, look] of [[r.scene, r.camera, r.look], [faceOff.scene, faceOff.camera], ...others]) {
@@ -53,7 +56,7 @@ export class Fight {
   async start() {
     const r = getRing();
     this.ring = r;
-    await r.build();
+    await r.build(); this.show = director(r); this.show.stop();
     const s = this.save;
     const pro = !!this.info.prologue;
     const glove = pro ? GLOVES[0] : GLOVES.find((g) => g.id === s.glove) || GLOVES[0];
@@ -211,12 +214,15 @@ export class Fight {
       this.lastBreathUpdate(rdt);
       this.checkCards();
       if (this.info.prologue) this.prologueUpdate(dt);
-    } else if (this.state === 'ko' || this.state === 'won' || this.state === 'lost' || this.state === 'fall') {
+    } else if (this.state === 'finisher') { this.finisherUpdate(rdt); return;
+    } else if (this.state === 'won' || this.state === 'lost' || this.state === 'fall') {
       this.endUpdate(dt);
     }
     this.animate(dt);
+    if (this.state === 'fight') this.record();
     this.fxUpdate(rdt);
     if (this.gunDrop > 0 && this.ammo < 1) { this.gunDrop -= dt; if (this.gunDrop <= 0) this.player.f.hideGun(); }
+    if (this.state === 'won') this.show.rest(rdt);
     this.placeCamera(false, rdt);
     this.excite = Math.max(0.15, this.excite - dt * 0.15);
     this.r.crowdBounce(this.t, this.excite);
@@ -236,7 +242,8 @@ export class Fight {
       a.f.root.position.set(wx(a.lx), 0, a.lz);
       a.f.update(dt);
     }
-    this.refStep(dt); this.stage(dt);
+    if (this.state !== 'finisher') this.refStep(dt);
+    this.stage(dt);
     if (this.crew) for (const c of this.crew) c.update(dt);
   }
 
@@ -248,7 +255,7 @@ export class Fight {
     for (const f of all) for (const s of ['L', 'R']) { const b = f.bones['DEF-foot' + s]; if (b && n < 10) { const p = feet[n++].setFromMatrixPosition(b.matrixWorld), u = b.userData; if (p.y > 0.17) u.up = true; else if (u.up && p.y < 0.14) { u.up = false; r.bits.dust(p.x, p.z, f === this.player.f && this.player.dashT > 0 ? 5 : 2); } } }
     r.canvas.press(feet, n);
     for (const a of [this.player, ...this.enemies]) { const m = a.f.motion; if (!m.fall) a.down = false; else if (!a.down) { const p = this.hipAt || (this.hipAt = new THREE.Vector3()); p.setFromMatrixPosition(a.f.bones['DEF-hips'].matrixWorld); if (p.y < 0.36) { a.down = true; r.bits.dust(p.x, p.z, 16); this.shake = Math.max(this.shake || 0, 0.22); } } }
-    r.bits.update(dt, this.landed || (this.landed = (x, z, size) => r.canvas.drip(x, z, size)));
+    r.bits.update(this.state === 'finisher' ? Math.max(dt, this.show.rdt * 0.6) : dt, this.landed || (this.landed = (x, z, size) => r.canvas.drip(x, z, size)));
     // A streak behind each of the nearest gloves that is on its way.
     for (let i = 0; i < r.streaks.length; i++) {
       const f = all[i], m = f && f.motion, a = m && m.aim, S = r.streaks[i]; if (!f || f === (this.ref && this.ref.f)) { S.mesh.visible = false; continue; }
@@ -611,7 +618,7 @@ export class Fight {
     const dir = this.blow(this.player, e, kind, (src === 'shot' ? 0.35 : [0.8, 1, 1.15, 1.35][idx] || 1) * (e.guard ? 0.35 : 1) / (e.f.tall > 1.03 ? 1.15 : 1), idx);
     // The picture stops for a blink while the glove is in: the blow gets its weight.
     if (src !== 'shot' && !e.guard) { slowMo(0.03, heavy ? 0.1 : idx === 2 ? 0.075 : 0.045); if (src !== 'kick') this.sweat(e, dir, heavy ? 26 : 12, heavy); }
-    e.lastBlow = { dir, power: heavy ? 1.35 : idx === 2 ? 1.1 : src === 'shot' ? 0.7 : 0.85, up: idx === 3 && src === 'punch' ? 1 : 0.15 };
+    e.lastBlow = { dir, power: heavy ? 1.35 : idx === 2 ? 1.1 : src === 'shot' ? 0.7 : 0.85, up: idx === 3 && src === 'punch' ? 1 : 0.15, kind, turn: idx % 2 ? -1 : 1 };
     this.excite = Math.min(1, this.excite + 0.06);
     if (e.hp <= 0) { if (src === 'shot' && this.o.onTask) this.o.onTask('gun_ko'); this.knockout(e, src); return; }
     if (!e.guard && e.state !== 'strike') {
@@ -648,29 +655,53 @@ export class Fight {
 
   knockout(e, src) {
     e.dead = true; e.hp = 0; e.contact = null; e.guard = false;
-    { const b = e.lastBlow || { dir: new THREE.Vector3(0, 0, 1), power: 1, up: 0.2 }, v = b.dir.clone().multiplyScalar(2.6 * b.power); v.lift = 2 * b.up; e.f.ko(v); }
+    const last = !this.info.prologue && (e === this.rival || this.info.type !== 'crowd' || (this.waveIndex + 1 >= this.waves.length && !this.pending.length && !this.spawning && this.enemies.every((x) => x.dead)));
+    if (!last) { const b = e.lastBlow || { dir: new THREE.Vector3(0, 0, 1), power: 1, up: 0.2 }, style = fallStyle(b), v = b.dir.clone().multiplyScalar(2.6 * b.power * (style && style.kind === 'fold' ? 0.5 : 1)); v.lift = 2 * b.up; e.f.ko(v, style); }
     if (src !== 'shot') { this.stats.punchKo++; this.o.onTask && this.o.onTask('punch_ko'); }
     this.excite = 1;
     sfx.ko();
     if (this.mods.crowdPleaser) this.mods.crowdPleaser++;
     if (this.info.type === 'crowd' && !this.info.prologue) {
       if (src !== 'shot' && this.ammoMax > 0 && Math.random() < 0.25) { const n = 6; this.ammo = Math.min(this.ammoMax, this.ammo + n); this.ui.float(this.player, T('game.float.ammo', n), 'gold'); }
-      setTimeout(() => { e.f.root.visible = false; }, 2600);
+      if (!last) setTimeout(() => { e.f.root.visible = false; }, 2600);
     }
-    if (e === this.rival || (this.info.type !== 'crowd' && !this.info.prologue)) {
-      if (this.info.prologue) return;
-      this.win();
-    } else if (this.info.prologue) {
-      // waves continue
-    }
+    if (last) this.win(e);
   }
 
-  win() {
+  // The last rival is hit: the director shows how he goes down (finishers.js), then the winner is seen.
+  win(e) {
     if (this.lastBreath) { this.lastBreath = null; this.ui.lastBreath(null, true); } // the winning blow ends it too
-    this.state = 'ko'; this.endT = 0;
-    slowMo(0.3, 1.1);
-    this.ui.banner(T('game.banner.knockout'), 'big');
-    this.player.contact = null;
+    if (this.wall) this.dropWall();
+    if (!e) { this.crown(); return; }
+    this.player.contact = null; this.player.step = null; this.endT = 0; slowMo(1, 0);
+    const D = this.show, crowd = this.info.type === 'crowd', b = e.lastBlow || { dir: new THREE.Vector3(0, 0, 1), power: 1, up: 0.2, kind: 'straight', turn: 1 };
+    e.step = null; e.vx = e.vz = 0; this.state = 'finisher';
+    for (const x of this.enemies) if (x !== e) { if (x.dead) x.f.root.visible = false; else { x.contact = null; x.step = null; x.entering = 0; x.guard = false; x.f.guard(false); x.f.setBase('Guard', 1); } }
+    const others = this.enemies.filter((x) => x !== e && !x.dead).map((x) => ({ f: x.f, move: (wX, z) => { x.lx = -wX; x.lz = z; x.f.root.position.set(wX, 0, z); } }));
+    if (this.ref) others.push({ f: this.ref.f, move: (wX, z) => { const q = this.ref; q.x = wX; q.z = z; q.f.root.position.set(wX, 0, z); q.f.setBase('Idle_Loop', 1, 0.05); } });
+    const tape = this.tape && this.tape.foe === e && this.tape.n > 4 ? this.tape : null; if (tape) tape.take(this.t);
+    D.play({ winner: this.player, rival: e, others, layer: this.ui.fx, word: T('game.banner.knockout'), tape, hitAt: this.t }, b, this.save.finisher || null);
+    const hud = document.getElementById('hud'); if (hud) hud.classList.add('over');
+    if (crowd) this.excite = 1;
+  }
+  finisherUpdate(rdt) {
+    const D = this.show, dt = D.tick(rdt); this.t += dt; this.shake = 0;
+    const P = this.player, back = D.retreat(dt); if (back) { P.lx += D.to.x * back; P.lz -= D.to.z * back; this.bound(P); }
+    this.animate(dt); if (D.tape && !D.played) D.tape.take(this.t);
+    this.fxUpdate(rdt); this.r.crowdBounce(this.t, this.excite);
+    D.after(this.excite); this.ui.hud(this);
+    if (D.done) this.crown();
+  }
+  // Cut to the winner.
+  crown() {
+    const D = this.show; if (D.on && D.skipped) for (let i = 0; i < 30; i++) D.cast.rival.f.update(0.05); // skipped: he is down by now
+    D.end(); const P = this.player; this.state = 'won'; this.endT = 0; this.excite = 1; this.shake = 0;
+    P.f.release(0.05); P.f.face(Math.atan2(wx(-P.lx * 0.1), -1), true); P.f.victory(); this.placeCamera(true); sfx.crowd(1); sfx.cheer();
+  }
+  // Only the triple take needs to look back.
+  record() {
+    if ((window.__finisher || this.save.finisher) !== 'uc_aci') return; const e = this.nearestEnemy(this.player, 99); if (!e) return;
+    if (!this.tape || this.tape.foe !== e) { this.tape = new Tape(this.player.f, e.f); this.tape.foe = e; } this.tape.take(this.t);
   }
 
   // ---------- enemies ----------
@@ -813,7 +844,7 @@ export class Fight {
     P.combo = 0;
     P.contact = null; P.busy = 0.22;
     P.f.release(0.08); P.f.flash = P.f.flashMax = 0.3; P.f.flashRed = true; P.step = null;
-    P.lastBlow = { dir: this.blow(e, P, c.hit === 'kick' ? 'body' : c.hit === 'uppercut' ? 'up' : 'straight', { jab: 0.75, cross: 1, kick: 1.1, uppercut: 1.3 }[c.hit]), power: 1.1, up: c.hit === 'uppercut' ? 1 : 0.15 };
+    P.lastBlow = { turn: 1, kind: c.hit === 'kick' ? 'body' : c.hit === 'uppercut' ? 'up' : 'straight', dir: this.blow(e, P, c.hit === 'kick' ? 'body' : c.hit === 'uppercut' ? 'up' : 'straight', { jab: 0.75, cross: 1, kick: 1.1, uppercut: 1.3 }[c.hit]), power: 1.1, up: c.hit === 'uppercut' ? 1 : 0.15 };
     if (P.hp > 0) slowMo(0.05, 0.06);
     this.push(P, dx / (d || 1), dz / (d || 1), c.hit === 'kick' ? 0.9 : 0.4);
     P.lx += P.vx * 0.05; P.lz += P.vz * 0.05;
@@ -843,7 +874,7 @@ export class Fight {
         if (this.mods.secondWind) this.player.hp = Math.min(this.player.max, this.player.hp + this.player.max * 0.15);
         if (this.waveIndex === 0 && !this.picked && !this.info.prologue) { this.picked = true; this.openCards(() => this.queueWave(1)); }
         else this.queueWave(this.waveIndex + 1);
-      } else if (!this.info.prologue) this.win();
+      } else if (!this.info.prologue) this.win(this.enemies[this.enemies.length - 1]);
     }
   }
 
@@ -969,7 +1000,7 @@ export class Fight {
   lose() {
     const P = this.player;
     P.hp = 0; this.state = 'lost'; this.endT = 0;
-    { const b = P.lastBlow, v = b ? b.dir.clone().multiplyScalar(2.6 * b.power) : null; if (v) v.lift = 2 * b.up; P.f.ko(v); } slowMo(0.35, 1);
+    { const b = P.lastBlow, v = b ? b.dir.clone().multiplyScalar(2.6 * b.power) : null; if (v) v.lift = 2 * b.up; P.f.ko(v, b ? fallStyle(b) : null); } slowMo(0.35, 1);
     sfx.ko();
     for (const e of this.enemies) if (!e.dead) { e.contact = null; e.guard = false; e.f.guard(false); }
   }
@@ -995,11 +1026,7 @@ export class Fight {
     if (this.wall) this.dropWall();
     const P = this.player;
     for (const e of this.enemies) if (!e.dead) { e.f.setBase('Guard', 1); e.f.motion.woozy = 0; }
-    if (this.state === 'ko' && this.endT > 0.9) {
-      this.state = 'won'; this.endT = 0;
-      P.f.face(Math.atan2(wx(-P.lx * 0.1), -1)); P.f.victory();
-      this.excite = 1; sfx.crowd(1); sfx.cheer();
-    } else if (this.state === 'won' && this.endT > 2.4) {
+    if (this.state === 'won' && this.endT > 2.4) {
       this.state = 'done'; this.finish(true);
     } else if (this.state === 'lost' && this.endT > 1.6) {
       this.state = 'revive';
@@ -1042,8 +1069,7 @@ export class Fight {
   get mods() { if (!this._mods) this._mods = {}; return this._mods; }
 
   dispose() {
-    this.gone = true;
-    if (this.wall) this.dropWall();
+    this.gone = true; if (this.wall) this.dropWall(); if (this.show && (this.show.on || this.show.lingers)) this.show.stop();
     if (this.face && faceOff && faceOff.all) { faceOff.leave(); this.face = false; }
     for (const e of this.enemies) e.f.dispose();
     if (this.player) this.player.f.dispose();
@@ -1051,6 +1077,28 @@ export class Fight {
     this.enemies = [];
     view.update = null;
   }
+}
+
+// Shows one finisher on a pair in the ring, for the pass and the profile. `layer`: the element its bars are drawn over.
+// Returns the fight; call dispose() on it when the screen closes. onEnd comes after the winner's pose.
+class Preview extends Fight {
+  update(dt, rdt) {
+    if (this.state === 'intro') {
+      if (this.face) { faceOff.leave(); this.face = false; }
+      view.scene = this.r.scene; view.camera = this.r.camera; view.look = this.r.look; this.r.ground();
+      const near = this.o.id === 'ipler' ? 9.2 : 0, P = this.player, e = this.rival; P.lx = near - 0.75; e.lx = near + 0.75; P.lz = e.lz = 0; this.faceTo(P, e, true); this.faceTo(e, P, true); e.ai = null;
+      this.state = 'set'; this.t = 0; this.clock = 0; this.placeCamera(true);
+    }
+    if (this.state !== 'set') { super.update(dt, rdt); return; }
+    this.t += dt; const P = this.player, e = this.rival, idx = { asansor: 3, topac: 2 }[this.o.id] || 1, p = TUNE.punch[idx];
+    if (this.t > 0.7 && !P.contact) { P.contact = p; P.contactAt = this.t + p.contact; P.f.strike(p.clip, p.contact, p.stay); this.closeIn(P, e, p.contact, p.limb, p.kind, TUNE.closeTo, TUNE.step); }
+    this.stepIn(P, dt); this.animate(dt); this.record(); this.placeCamera(false, rdt); this.r.crowdBounce(this.t, 0.3);
+    if (P.contact && this.t >= P.contactAt) { P.contact = null; e.hp = 1; sfx.punch(3); this.damageEnemy(e, 99, 'punch', idx); }
+  }
+}
+export async function previewFinisher(id, save, { layer, onEnd } = {}) {
+  const ui = new Proxy({ fx: layer }, { get: (t, k) => (k in t ? t[k] : () => {}) });
+  const F = new Preview({ level: 1, id, save: { ...save, finisher: id, set: null }, ui, onEnd: onEnd || (() => {}) }); await F.start(); return F;
 }
 
 function dist2(ax, az, bx, bz) { const dx = ax - bx, dz = az - bz; return dx * dx + dz * dz; }
