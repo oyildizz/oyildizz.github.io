@@ -100,7 +100,7 @@ export class Motion {
     const save = new Map(); for (const n in this.b) save.set(this.b[n], [this.b[n].quaternion.clone(), this.b[n].position.clone()]);
     this.mix = { t: 0, len: seconds, save };
   }
-  knockout(push) { if (!this.fall) { this.fall = new Fall(this, push); this.aim = null; } }
+  knockout(push, style) { if (!this.fall) { this.fall = new Fall(this, push, style); this.aim = null; } }
   stand() { if (this.fall) { this.fall = null; this.hold(0.45); } this.fresh = true; }
 
   update(dt) {
@@ -278,52 +278,173 @@ export class Motion {
 
 // ---------- the fall ----------
 // Fifteen points joined by sticks: the body drops by its own weight, the knees fold, and it lies where it lands.
+// `style` gives each blow its own way down (finishers.js picks one):
+//   throw   the blow carries the body away (the default)
+//   fold    the knees give first, the body sinks onto them and tips over
+//   tree    out on his feet: stiff from heel to head, he tips like a felled tree
+//   spin    a hook turns the whole body round on its way down
+// style.bounce: how much of a landing comes back; style.wait: seconds he still stands; style.turn: the spin in radians;
+// style.up: more lift for the whole body than for the head; style.tip: turns head over heels, radians a second;
+// style.fly: the whole body leaves the canvas at this speed upwards (into the ropes);
+// style.to: the way he tips (tree, fold), when it is not the way of the blow.
 const JOINTS = ['DEF-hips', 'DEF-spine003', 'DEF-head', 'DEF-upper_armL', 'DEF-forearmL', 'DEF-handL', 'DEF-upper_armR', 'DEF-forearmR', 'DEF-handR', 'DEF-thighL', 'DEF-shinL', 'DEF-footL', 'DEF-thighR', 'DEF-shinR', 'DEF-footR'];
-const RADIUS = [0.13, 0.15, 0.13, 0.12, 0.07, 0.12, 0.12, 0.07, 0.12, 0.1, 0.075, 0.07, 0.1, 0.075, 0.07];
+const RADIUS = [0.12, 0.135, 0.13, 0.11, 0.08, 0.12, 0.11, 0.08, 0.12, 0.1, 0.085, 0.085, 0.1, 0.085, 0.085];
 const WEIGHT = [1, 1, 1.7, 1.3, 2, 2.6, 1.3, 2, 2.6, 1, 1.6, 2.4, 1, 1.6, 2.4]; // how easily a point is moved
 const STICKS = [[0, 1], [1, 2], [1, 3], [1, 6], [3, 6], [3, 4], [4, 5], [6, 7], [7, 8], [0, 9], [0, 12], [9, 12], [9, 10], [10, 11], [12, 13], [13, 14], [1, 9], [1, 12], [3, 9], [6, 12], [3, 12], [6, 9], [2, 3], [2, 6]];
-const APART = [[0, 2, 0.45], [9, 11, 0.42], [12, 14, 0.42], [3, 5, 0.2], [6, 8, 0.2], [10, 13, 0.13], [11, 14, 0.16], [2, 5, 0.2], [2, 8, 0.2], [1, 5, 0.22], [1, 8, 0.22], [1, 10, 0.52], [1, 13, 0.52], [1, 11, 0.62], [1, 14, 0.62], [2, 10, 0.6], [2, 13, 0.6], [0, 5, 0.2], [0, 8, 0.2]];
+const APART = [[0, 2, 0.45], [9, 11, 0.42], [12, 14, 0.42], [3, 5, 0.2], [6, 8, 0.2], [10, 13, 0.17], [11, 14, 0.19], [10, 14, 0.15], [11, 13, 0.15], [2, 5, 0.24], [2, 8, 0.24], [1, 5, 0.26], [1, 8, 0.26], [1, 4, 0.2], [1, 7, 0.2], [5, 8, 0.2], [1, 10, 0.52], [1, 13, 0.52], [1, 11, 0.62], [1, 14, 0.62], [2, 10, 0.6], [2, 13, 0.6], [0, 5, 0.24], [0, 8, 0.24], [0, 4, 0.18], [0, 7, 0.18], [0, 11, 0.46], [0, 14, 0.46]];
+const WIDEST = [[10, 13, 0.62], [11, 14, 0.86]]; // no splits
 const LIMBS = [[3, 4], [4, 5], [6, 7], [7, 8], [9, 10], [10, 11], [12, 13], [13, 14]];
-class Fall {
-  constructor(m, push) {
-    const b = this.b = m.b; this.m = m; this.t = 0; this.rest = 0;
-    this.p = JOINTS.map((n) => at(b[n], V())); this.o = this.p.map((p) => p.clone());
+const BACK = ['DEF-hips', 'DEF-spine001', 'DEF-spine002', 'DEF-spine003'];
+// Held together while the body is stiff, so it goes down as one board.
+const BOARD = [[2, 0], [2, 10], [2, 13], [2, 11], [2, 14], [1, 10], [1, 13], [1, 11], [1, 14], [0, 11], [0, 14], [5, 0], [8, 0], [4, 0], [7, 0], [5, 1], [8, 1], [9, 11], [12, 14]];
+// Elbows and knees: root, joint, end, and the two frames (0 hips, 1 chest) they hang on.
+const HINGES = [[3, 4, 5, 1], [6, 7, 8, 1], [9, 10, 11, 0], [12, 13, 14, 0]];
+// The ropes: how far out a body gets before they push back. They stand 11.35 m and 6.85 m from the middle.
+const ROPE_X = 11.22, ROPE_Z = 6.72, ROPE_GIVE = 0.36;
+const b1 = V(), b2 = V(), b3 = V(), b4 = V(), b5 = V(), fq = Q(), hq = [Q(), Q()], lowQ = Q(), highQ = Q(), midQ = Q(), basis = new THREE.Matrix4();
+export class Fall {
+  constructor(m, push, style) {
+    style = style || {};
+    const b = this.b = m.b; this.m = m; this.t = 0; this.style = style; this.kind = style.kind || 'throw';
+    this.p = JOINTS.map((n) => at(b[n], V())); this.o = this.p.map((p) => p.clone()); this.was = this.p.map((p) => p.clone()); this.now = this.p.map((p) => p.clone());
     this.len = STICKS.map(([i, j]) => this.p[i].distanceTo(this.p[j]));
-    this.q0 = {}; for (const n of ['DEF-hips', 'DEF-spine001', 'DEF-spine002', 'DEF-spine003']) this.q0[n] = worldQ(b[n], Q());
-    this.up0 = this.frame(9, 12, 0, 1, Q()).invert(); this.ch0 = this.frame(3, 6, 0, 1, Q()).invert();
+    this.q0 = BACK.map((n) => worldQ(b[n], Q()));
+    this.up0 = this.frame(this.p, 9, 12, 0, 1, Q()).invert(); this.ch0 = this.frame(this.p, 3, 6, 0, 1, Q()).invert();
     this.stand0 = this.p[0].y;
+    const fat = m.f.tall > 1.06 ? 1.1 : 1; this.rad = RADIUS.map((r, i) => (i < 3 || i === 9 || i === 12 ? r * fat : r));
+    // Which way each elbow and knee opens, seen from the chest or the hips: the guard bends them all.
+    const frames = [this.up0, this.ch0];
+    this.hinge = HINGES.map(([r, j, e, k]) => { const u = this.p[j].clone().sub(this.p[r]).normalize(), f = this.p[e].clone().sub(this.p[j]).normalize(), h = V().crossVectors(u, f); if (h.lengthSq() < 0.01) h.set(k ? -1 : 1, 0, 0).applyQuaternion(frames[k].clone().invert()); h.normalize(); return { u: u.applyQuaternion(frames[k]), h: h.applyQuaternion(frames[k]) }; });
     // Every point starts with the body's own speed; the blow is strongest at the head and turns the shoulders.
-    const h = 1 / 90; this.h = h; this.left = 0;
-    a1.copy(m.vel).multiplyScalar(h); for (const o of this.o) o.sub(a1);
-    const kick = (i, k, y = 0) => { this.o[i].addScaledVector(push, -k * h); this.o[i].y -= y * h; };
-    const lift = push.lift || 0;
-    kick(2, 1, 1.3 * lift); kick(1, 0.62, 0.9 * lift); kick(3, 0.75, 0.7 * lift); kick(6, 0.45, 0.7 * lift); kick(0, 0.3, 0.7 * lift); kick(9, 0.25, 0.5 * lift); kick(12, 0.25, 0.5 * lift);
-    kick(5, 0.2, 1.2); kick(8, 0.2, 0.9);
-    this.fwd = V().set(Math.sin(m.f.root.rotation.y), 0, Math.cos(m.f.root.rotation.y));
+    const h = 1 / 90; this.h = h; this.left = 0; this.push = V().copy(push); this.lift = push.lift || 0;
+    this.go = V().copy(style.to || push).setY(0); if (this.go.lengthSq() < 1e-4) this.go.set(0, 0, 1); this.go.normalize();
+    this.vel0 = V().copy(m.vel); this.gave = 0; this.rope = { on: 0, x: 0, y: 0, z: 0, nx: 0, nz: 0 }; this.hit = 0; this.lowest = 0; this.released = false; this.angle = 0; this.board = 0;
+    if (this.kind === 'tree') this.fell(); else this.start();
+  }
+  start() {
+    this.push0();
+    if (this.style.tip) { a1.crossVectors(UP, this.go).multiplyScalar(this.style.tip * this.h); for (let i = 0; i < 15; i++) this.o[i].sub(a3.crossVectors(a1, a2.copy(this.p[i]).sub(this.p[0]))); }
+  }
+  push0() {
+    const h = this.h, k = this.kind, push = this.push, lift = this.lift, O = this.o;
+    a1.copy(this.vel0).clampLength(0, 2).multiplyScalar(h); for (const o of O) o.sub(a1);
+    const up = this.style.up || 1, kick = (i, s, y = 0) => { O[i].addScaledVector(push, -s * h); O[i].y -= y * h * (i === 2 ? 1 : up); };
+    if (k === 'fold') { // the head goes with the blow, the knees come forward and the hips drop straight down
+      kick(2, 0.75); kick(1, 0.2);
+      a2.set(0, 0, 1).applyQuaternion(this.frame(this.p, 9, 12, 0, 1, fq)).setY(0).normalize();
+      for (const i of [10, 13]) O[i].addScaledVector(a2, -1.6 * h);
+      for (const i of [5, 8]) O[i].y += 1.4 * h; return;
+    }
+    if (k === 'spin') { kick(2, 0.75, 0.7 * lift); kick(1, 0.6, 0.7 * lift); kick(3, 0.6, 0.6 * lift); kick(6, 0.6, 0.6 * lift); kick(0, 0.5, 0.7 * lift); kick(9, 0.45, 0.6 * lift); kick(12, 0.45, 0.6 * lift); kick(5, 0.4, 0.3); kick(8, 0.4, 0.3); kick(10, 0.3, 0.2 * lift); kick(13, 0.3, 0.2 * lift); return; }
+    if (this.style.fly) { for (let i = 0; i < 15; i++) kick(i, i > 8 ? 0.8 : 1, this.style.fly * (i > 9 ? 0.85 : 1)); return; }
+    kick(2, 1, 1.3 * lift); kick(1, 0.7, 0.95 * lift); kick(3, 0.8, 0.8 * lift); kick(6, 0.58, 0.8 * lift); kick(0, 0.48, 0.8 * lift); kick(9, 0.42, 0.65 * lift); kick(12, 0.42, 0.65 * lift);
+    kick(10, 0.3, 0.45 * lift); kick(13, 0.3, 0.4 * lift); kick(11, 0.22, 0.3 * lift); kick(14, 0.22, 0.25 * lift);
+    kick(5, 0.2, 1.2 + 0.2 * lift); kick(8, 0.2, 0.9 + 0.2 * lift);
+  }
+  // ---------- like a tree ----------
+  // Until the back is nearly down the body turns as one piece about the heels; then the points take over with its speed.
+  fell() {
+    const P = this.p, yaw = this.m.f.root.rotation.y, X = b1.set(Math.cos(yaw), 0, -Math.sin(yaw)), F = b2.set(Math.sin(yaw), 0, Math.cos(yaw)), T = this.tree = { from: P.map((p) => p.clone()), shape: P.map(() => V()), ang: 0.02, spd: 0.55, foot: V() };
+    T.foot.copy(P[11]).lerp(P[14], 0.5).setY(0);
+    const S = T.shape, L = (n) => this.len[n], hipY = L(12) + L(13) + 0.06, put = (i, x, y, z) => S[i].set(0, y, 0).addScaledVector(X, x).addScaledVector(F, z);
+    const sh = L(4) / 2, hw = L(11) / 2, chest = hipY + L(0) * 0.98, neck = chest + L(1), dy = P[3].y - P[1].y, shY = chest + clamp(dy, -0.1, 0.12);
+    put(0, 0, hipY, 0); put(1, 0, chest, -0.02); put(2, 0, neck, 0.0);
+    put(3, sh, shY, 0); put(6, -sh, shY, 0);
+    put(4, sh + 0.13, shY - L(5) * 0.9, -0.02); put(7, -sh - 0.13, shY - L(7) * 0.9, -0.02);
+    put(5, sh + 0.2, shY - L(5) * 0.9 - L(6) * 0.86, 0.13); put(8, -sh - 0.2, shY - L(7) * 0.9 - L(8) * 0.86, 0.13);
+    for (const [k, i] of [[1, 9], [-1, 12]]) { put(i, k * hw, hipY - 0.02, 0); put(i + 1, k * (hw + 0.02), P[i + 2].y + L(13) * 0.99, 0.035); put(i + 2, k * (hw + 0.045), P[i + 2].y, 0); }
+    this.axis = V().crossVectors(UP, this.go).normalize();
+  }
+  lean(h) {
+    const T = this.tree, P = this.p, wait = this.style.wait || 0, t = this.t0 = (this.t0 || 0) + h, k = ease(clamp(t / 0.3, 0, 1));
+    if (t > wait) { T.spd += 8.8 * Math.sin(T.ang + 0.03) * h; T.ang += T.spd * h; } else T.ang = 0.02 + 0.045 * Math.sin(t * 5);
+    midQ.setFromAxisAngle(this.axis, T.ang);
+    let down = false;
+    for (let i = 0; i < P.length; i++) {
+      this.o[i].copy(P[i]); b1.copy(T.from[i]).sub(T.foot).lerp(T.shape[i], k); if (i === 2) b1.addScaledVector(this.go, 0.05 * Math.sin(Math.min(1, t * 6) * Math.PI));
+      P[i].copy(b1.applyQuaternion(midQ)).add(T.foot); P[i].y += 0.1 * Math.sin(T.ang); // the heel is round
+      if (i > 8) P[i].y = Math.max(P[i].y, this.rad[i]); else if (P[i].y < this.rad[i]) down = true;
+    }
+    if (down || T.ang > 1.52) { this.tree = null; this.board = 0.5; this.boardLen = BOARD.map(([i, j]) => P[i].distanceTo(P[j])); this.landed(4); }
   }
   // The turn of a body part from two side points and the line of the back.
-  frame(l, r, low, high, out) {
-    const x = V().copy(this.p[l]).sub(this.p[r]).normalize(), y = V().copy(this.p[high]).sub(this.p[low]).normalize(), z = V().crossVectors(x, y).normalize();
-    y.crossVectors(z, x).normalize();
-    return out.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+  frame(P, l, r, low, high, out) {
+    b3.copy(P[l]).sub(P[r]).normalize(); b4.copy(P[high]).sub(P[low]).normalize(); b5.crossVectors(b3, b4).normalize(); b4.crossVectors(b5, b3).normalize();
+    return out.setFromRotationMatrix(basis.makeBasis(b3, b4, b5));
   }
+  landed(speed) { this.hit = Math.max(this.hit, speed); this.down = this.down || this.t1; }
   step(h) {
-    const P = this.p, O = this.o, drag = Math.exp(-0.5 * h);
+    this.t1 = (this.t1 || 0) + h;
+    if (this.tree) { this.lean(h); return; }
+    const P = this.p, O = this.o, R = this.rad, limp = this.down ? clamp((this.t1 - this.down - 0.15) / 0.4, 0, 1) : 0, drag = Math.exp(-(0.45 + 1.2 * limp) * h), bounce = this.style.bounce || 0.2, t = this.t1;
     for (let i = 0; i < P.length; i++) {
       const p = P[i], o = O[i], vx = (p.x - o.x) * drag, vy = (p.y - o.y) * drag, vz = (p.z - o.z) * drag;
-      o.copy(p); p.x += vx; p.y += vy - 11 * h * h; p.z += vz;
+      o.copy(p); p.x += vx; p.z += vz; p.y += vy - 11 * h * h * (i > 3 && i !== 6 && i !== 9 && i !== 12 ? 1 + 1.6 * limp : 1); // a lying body lets its arms and legs sink
     }
-    // Knees and elbows only bend their own way.
-    const f = this.frame(9, 12, 0, 1, Q()); a1.set(0, 0, 1).applyQuaternion(f);
-    for (const [h0, k, e] of [[9, 10, 11], [12, 13, 14]]) { a2.copy(P[h0]).lerp(P[e], 0.5); a3.copy(P[k]).sub(a2); const d = a3.dot(a1); if (d < 0.03) P[k].addScaledVector(a1, (0.03 - d) * 0.35); }
-    for (let n = 0; n < 7; n++) {
-      STICKS.forEach(([i, j], s) => this.pull(i, j, this.len[s], s < 16 ? 1 : 0.55));
-      for (const [i, j, min] of APART) if (P[i].distanceToSquared(P[j]) < min * min) this.pull(i, j, min, 0.6);
-      for (let i = 0; i < P.length; i++) if (P[i].y < RADIUS[i]) {
-        P[i].y = RADIUS[i]; const o = O[i], g = 0.28; o.x += (P[i].x - o.x) * g; o.z += (P[i].z - o.z) * g; if (o.y > P[i].y) o.y = P[i].y + (o.y - P[i].y) * -0.12;
+    if (this.kind === 'fold') this.sink(h, t); else if (this.kind === 'spin') this.whirl(h);
+    this.ropes(h);
+    this.frame(P, 9, 12, 0, 1, hq[0]); this.frame(P, 3, 6, 0, 1, hq[1]); this.joints(1 - limp);
+    const board = this.board > 0 ? Math.min(1, this.board * 3) : 0; this.board -= h;
+    for (let n = 0; n < 8; n++) {
+      for (let s = 0; s < STICKS.length; s++) this.pull(STICKS[s][0], STICKS[s][1], this.len[s], s < 16 ? 1 : 0.55);
+      if (board > 0) for (let s = 0; s < BOARD.length; s++) this.pull(BOARD[s][0], BOARD[s][1], this.boardLen[s], 0.5 * board);
+      for (let s = 0; s < APART.length; s++) { const c = APART[s]; if (P[c[0]].distanceToSquared(P[c[1]]) < c[2] * c[2]) this.pull(c[0], c[1], c[2], 0.6); }
+      for (let s = 0; s < 2; s++) { const c = WIDEST[s]; if (P[c[0]].distanceToSquared(P[c[1]]) > c[2] * c[2]) this.pull(c[0], c[1], c[2], 0.4); }
+      for (let i = 0; i < P.length; i++) if (P[i].y < R[i]) {
+        const p = P[i], o = O[i], g = i > 8 ? 0.045 : i === 2 ? 0.08 : 0.15, vy = o.y - p.y; p.y = R[i]; o.x += (p.x - o.x) * g; o.z += (p.z - o.z) * g;
+        if (o.y > p.y) { if (i < 3 && vy > 1.2 * h && n === 0) this.landed(vy / h); o.y = p.y - (o.y - p.y > 0.8 * h ? (o.y - p.y) * bounce : 0); }
       }
     }
   }
+  // The knees give, the back stays over the hips until they are on the canvas, then he tips over.
+  sink(h, t) {
+    const P = this.p, k = clamp((0.62 - t) / 0.25, 0, 1); if (k <= 0) { if (!this.released) { this.released = true; for (const [i, s] of [[2, 1.5], [1, 1.1], [3, 1.1], [6, 1.1], [0, 0.25]]) this.o[i].addScaledVector(this.go, -s * h); } return; }
+    const want = b1.copy(P[0]).addScaledVector(this.go, 0.03 + 0.1 * t); want.y = P[0].y + this.len[0];
+    b2.copy(want).sub(P[1]).multiplyScalar(0.09 * k); P[1].add(b2); P[3].add(b2); P[6].add(b2);
+    P[0].y += 4.6 * h * h * k; P[1].y += 5 * h * h * k; // the thighs still fight it
+    for (const i of [11, 14]) { this.o[i].x += (P[i].x - this.o[i].x) * 0.5; this.o[i].z += (P[i].z - this.o[i].z) * 0.5; }
+  }
+  // Turns everything about the upright line through the hips until the whole turn is spent; the legs still carry him.
+  whirl(h) {
+    const all = this.style.turn || 0, P = this.p, O = this.o; if (Math.abs(this.angle) >= Math.abs(all)) return;
+    const left = 1 - Math.abs(this.angle / all), w = Math.sign(all) * (3.2 + 9.5 * Math.min(1, left * 1.7)) * Math.min(1, 0.35 + this.t1 * 9), c = P[0], ox = c.x - O[0].x, oz = c.z - O[0].z;
+    this.angle += w * h;
+    for (let i = 1; i < P.length; i++) {
+      const rx = P[i].x - c.x, rz = P[i].z - c.z, tx = rz * w * h, tz = -rx * w * h, k = i > 8 ? 0.4 : 0.55;
+      P[i].x += (O[i].x + ox + tx - P[i].x) * k; P[i].z += (O[i].z + oz + tz - P[i].z) * k;
+    }
+    const hold = Math.min(1, left * 2.2); P[0].y += (this.stand0 - 0.05 - 0.12 * (1 - left) - P[0].y) * 0.32 * hold; P[1].y += 11 * h * h * hold; for (const i of [4, 7]) P[i].y += 8 * h * h * hold;
+    for (const i of [11, 14]) if (P[i].y < this.rad[i] + 0.02) P[i].y = this.rad[i] + 0.02;
+  }
+  // Elbows and knees only fold their own way. The hinge turns with the upper part, so this holds in any position.
+  joints(firm) {
+    const P = this.p;
+    for (let n = 0; n < 4; n++) {
+      const H = HINGES[n], S = this.hinge[n], q = hq[H[3]], r = P[H[0]], j = P[H[1]], e = P[H[2]];
+      b1.copy(S.u).applyQuaternion(q); b2.copy(j).sub(r).normalize(); fq.setFromUnitVectors(b1, b2); b3.copy(S.h).applyQuaternion(q).applyQuaternion(fq); // the hinge as it lies now
+      b4.crossVectors(b3, b2); // the way the lower part swings when it folds
+      b5.copy(e).sub(j); const out = b5.dot(b3), fold = b5.dot(b4);
+      const sure = clamp(b1.dot(b2) + 0.35, 0, 1) * firm, side = out * 0.16 * sure * sure, back = fold < 0.02 ? (0.02 - fold) * 0.5 * sure : 0; // far from where it was learnt the hinge is a guess
+      e.addScaledVector(b3, -side * 0.6).addScaledVector(b4, back * 0.6); j.addScaledVector(b3, side * 0.4).addScaledVector(b4, -back * 0.4);
+    }
+  }
+  // Leather that gives and throws the body back.
+  ropes(h) {
+    const P = this.p, O = this.o, r = this.rope; let far = 0;
+    for (let i = 0; i < P.length; i++) {
+      const p = P[i], o = O[i];
+      for (let a = 0; a < 2; a++) {
+        const v = a ? p.z : p.x, lim = (a ? ROPE_Z : ROPE_X) - this.rad[i] * 0.6, pen = Math.abs(v) - lim; if (pen <= 0) continue;
+        const s = Math.sign(v), spring = p.y > 0.2 && p.y < 1.75 && i < 13 ? 205 : 700; let nv = v - s * pen * spring * h * h; if (Math.abs(nv) > lim + ROPE_GIVE) nv = s * (lim + ROPE_GIVE);
+        if (a) p.z = nv; else p.x = nv;
+        if (i < 9 && pen > far) { far = pen; r.x = p.x; r.z = p.z; r.nx = a ? 0 : s; r.nz = a ? s : 0; }
+        if (a) o.x += (p.x - o.x) * 0.02; else o.z += (p.z - o.z) * 0.02;
+      }
+    }
+    r.on = far > 0 ? Math.min(ROPE_GIVE, far) : 0; if (far > 0) this.touched = (this.touched || 0) + h;
+  }
+  // Thrown back by the ropes: the way is lost, the legs do not carry him.
+  slack(k) { for (let i = 0; i < 15; i++) { const p = this.p[i], o = this.o[i]; o.x = p.x - (p.x - o.x) * 0.62 * k; o.z = p.z - (p.z - o.z) * 0.62 * k; if (i > 8) { o.x += (p.x - o.x) * 0.5; o.z += (p.z - o.z) * 0.5; } } }
   pull(i, j, len, k) {
     const a = this.p[i], b = this.p[j], dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z, d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1e-5;
     const s = ((d - len) / d) * k / (WEIGHT[i] + WEIGHT[j]), wa = s * WEIGHT[i], wb = s * WEIGHT[j];
@@ -331,12 +452,23 @@ class Fall {
   }
   update(dt) {
     this.t += dt; this.left = Math.min(0.1, this.left + dt);
-    while (this.left >= this.h) { this.left -= this.h; if (this.t < 3.2) this.step(this.h); }
-    const b = this.b, P = this.p, hips = b['DEF-hips'];
+    while (this.left >= this.h) { this.left -= this.h; if (this.t < 4.5) { for (let i = 0; i < 15; i++) this.was[i].copy(this.p[i]); this.step(this.h); } else this.was.forEach((w, i) => w.copy(this.p[i])); }
+    // Drawn between two steps, so slow motion runs smoothly.
+    const b = this.b, P = this.now, k = this.left / this.h, hips = b['DEF-hips']; for (let i = 0; i < 15; i++) P[i].lerpVectors(this.was[i], this.p[i], k);
     a1.copy(P[0]); hips.parent.worldToLocal(a1); hips.position.copy(a1); hips.updateMatrixWorld(true);
-    const low = this.frame(9, 12, 0, 1, Q()).multiply(this.up0), high = this.frame(3, 6, 0, 1, Q()).multiply(this.ch0);
-    ['DEF-hips', 'DEF-spine001', 'DEF-spine002', 'DEF-spine003'].forEach((n, i) => setWorldQ(b[n], Q().slerpQuaternions(low, high, i / 3).multiply(this.q0[n])));
+    this.frame(P, 9, 12, 0, 1, lowQ).multiply(this.up0); this.frame(P, 3, 6, 0, 1, highQ).multiply(this.ch0);
+    for (let i = 0; i < 4; i++) setWorldQ(b[BACK[i]], midQ.slerpQuaternions(lowQ, highQ, i / 3).multiply(this.q0[i]));
     aimBone(b['DEF-neck'], b['DEF-head'], P[2]);
-    for (const [i, j] of LIMBS) aimBone(b[JOINTS[i]], b[JOINTS[j]], P[j]);
+    for (let i = 0; i < 8; i++) aimBone(b[JOINTS[LIMBS[i][0]]], b[JOINTS[LIMBS[i][1]]], P[LIMBS[i][1]]);
+    // Toes and gloves rest on the canvas, never in it.
+    for (let i = 0; i < 2; i++) { const l = this.m.legsOf[i], toe = b['DEF-toe' + l.s]; if (toe) this.above(l.foot, at(toe, b1), 0.045); }
+    for (const s in this.m.armsOf) { const H = this.m.armsOf[s].hand; worldQ(H, fq); b1.set(0, 0.17, 0).applyQuaternion(fq).add(at(H, b2)); this.above(H, b1, 0.1); }
+  }
+  // Turns a hand or foot up until its far end `tip` is at least `min` high.
+  above(bone, tip, min) {
+    if (tip.y >= min) return;
+    at(bone, b2); const len = b3.copy(tip).sub(b2).length(), y = clamp(min - b2.y, -len, len); if (len < 1e-3) return;
+    b4.copy(b3).setY(0); const flat = b4.length() || 1e-3; b4.multiplyScalar(Math.sqrt(Math.max(0, len * len - y * y)) / flat).setY(y);
+    turnBone(bone, midQ.setFromUnitVectors(b3.normalize(), b4.normalize()));
   }
 }

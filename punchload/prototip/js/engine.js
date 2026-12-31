@@ -284,7 +284,7 @@ export class Fighter {
     } else if (this.shot === this.actions.Mx_Block) this.release(0.12);
   }
   // `push`: which way and how hard the last blow threw the body (world metres a second, push.lift = upwards share).
-  ko(push) { if (this.motion) { this.motion.knockout(push || new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)).multiplyScalar(1.6)); return; } this.oneShot('Mx_KnockedOut', { from: 0, speed: 1.1, clamp: true, fade: 0.06 }); }
+  ko(push, style) { if (this.motion) { this.motion.knockout(push || new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)).multiplyScalar(1.6), style); return; } this.oneShot('Mx_KnockedOut', { from: 0, speed: 1.1, clamp: true, fade: 0.06 }); }
   victory() { this.oneShot('Mx_Victory', { from: 0, speed: 1, clamp: true, fade: 0.25 }); }
   face(yaw, instant = false) { this.targetYaw = yaw; if (instant) { this.yaw = yaw; this.root.rotation.y = yaw; } }
   update(dt) {
@@ -556,11 +556,24 @@ export async function loadRingAssets() {
 function firstGeo(obj) { let g = null; obj.traverse((o) => { if (o.isMesh && !g) g = o.geometry; }); return g; }
 
 // A corner post or rope right in front of the camera melts away instead of covering the fight.
+export const fadeFrom = { value: 3 }; // metres from the camera; the finishers film from inside the ring and set it to 0
 function nearFade(mat) {
   mat.onBeforeCompile = (sh) => {
-    sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
-      if ((length(vViewPosition) - 3.0) / 1.2 < fract(52.98 * fract(dot(gl_FragCoord.xy, vec2(0.0671, 0.00584))))) discard;`);
+    sh.uniforms.fadeFrom = fadeFrom;
+    sh.fragmentShader = 'uniform float fadeFrom;\n' + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+      if ((length(vViewPosition) - fadeFrom) / 1.2 < fract(52.98 * fract(dot(gl_FragCoord.xy, vec2(0.0671, 0.00584))))) discard;`);
   };
+}
+// Ropes give where a body leans on them. bend: x, z of the body, y its height, w unused; give: which way and how far (metres).
+function ropeBend(mat, bend, give) {
+  const fade = mat.onBeforeCompile;
+  mat.onBeforeCompile = (sh) => {
+    fade(sh); sh.uniforms.bend = bend; sh.uniforms.give = give;
+    sh.vertexShader = 'uniform vec3 bend;uniform vec2 give;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      { vec2 d = position.xz - bend.xz; float along = dot(d, d) - pow(dot(d, normalize(give + vec2(1e-5, 0.0))), 2.0), same = 1.0 - smoothstep(0.5, 1.4, abs(dot(d, normalize(give + vec2(1e-5, 0.0)))));
+        transformed.xz += give * same * exp(-along * 0.42) * (1.0 - 0.45 * min(1.0, abs(position.y - bend.y))); }`);
+  };
+  mat.customProgramCacheKey = () => 'rope';
 }
 // A small picture of a fighter's face for the fight's health bar.
 export function facePicture(fighter, size = 128) {
@@ -588,6 +601,7 @@ export class Ring {
     this.built = false;
     this.screenCanvas = document.createElement('canvas'); this.screenCanvas.width = 1024; this.screenCanvas.height = 548;
     this.screenTex = new THREE.CanvasTexture(this.screenCanvas); this.screenTex.colorSpace = THREE.SRGBColorSpace;
+    this.ropeAt = { value: new THREE.Vector3() }; this.ropeGive = { value: new THREE.Vector2() }; // where a body leans on the ropes, and how far they give
     // What the camera does with the picture: soft from a little behind the fight, a glow and a warm and cool grade.
     this.look = { near: 9, far: 20, soft: 0.72, glow: 0.55, mood: [1, 1, 1, 1], hurt: 0 };
   }
@@ -636,6 +650,7 @@ export class Ring {
           normalMap: mapKind === 'fabric' ? fabricN : mapKind === 'leather' ? leatherN : metalN, normalScale: new THREE.Vector2(0.9, 0.9) });
       }
       if (mat.isMeshStandardMaterial) nearFade(mat);
+      if (/Ring_(Rope|Strap)/.test(name)) ropeBend(mat, this.ropeAt, this.ropeGive);
       const m = new THREE.Mesh(geo, mat);
       m.castShadow = /Ring_(Post|Rope|Pad|Strap)/.test(name);
       m.receiveShadow = true;
