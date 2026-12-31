@@ -7,7 +7,7 @@ import { CLIP_TIMES, PAL } from './data.js';
 import { aspect, turn, viewW, viewH } from './stage.js';
 import { Motion } from './motion.js';
 import { applyBuild } from './builds.js';
-import { Person, isPerson, loadPictures } from './people.js';
+import { Person, isPerson, loadPictures, loadPerson, fetchPicture } from './people.js';
 import { Original, isOriginal, loadMaps, ORIGINALS } from './originals.js';
 import { Cinema } from './cinema.js';
 import { Canvas, Hall, hallLight, fanMaterial, Bits, Streak } from './venue.js';
@@ -183,7 +183,7 @@ export async function loadCore() {
 }
 
 export const BODY_URL = (name) => (name === 'Mannequin' ? './models/mannequin.glb' : `./models/${isOriginal(name) ? 'original/' : ''}${name}.glb`);
-export function preloadBody(name) { return Promise.all([loadGLB(BODY_URL(name)), isPerson(name) ? loadPictures(name) : isOriginal(name) ? loadMaps(name) : null]); }
+export function preloadBody(name) { return Promise.all([isPerson(name) ? loadPerson(name, loadGLB) : loadGLB(BODY_URL(name)), isPerson(name) ? loadPictures(name) : isOriginal(name) ? loadMaps(name) : null]); }
 
 // ---------- fighter ----------
 
@@ -250,6 +250,7 @@ export class Fighter {
   oneShot(name, { from = 0, speed = 1, hold = 0.5, fade = 0.08, clamp = false, pauseAt = null } = {}) {
     const a = this.action(name);
     if (!a) return;
+    if (name === 'Mx_GetUp' && this.person && this.person.out) this.person.out(false); // eyes open again
     const prev = this.shot || this.base;
     a.reset(); a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; a.enabled = true;
     a.time = from; a.timeScale = speed; a.setEffectiveWeight(1); a.play();
@@ -275,7 +276,7 @@ export class Fighter {
   }
   hit(name = 'Mx_HitHeadLeft', big = false, red = false) {
     this.oneShot(name, { from: 0, speed: 1.3, hold: big ? 0.5 : 0.32, fade: 0.04 });
-    this.flash = red ? 0.3 : 0.12; this.flashMax = this.flash; this.flashRed = red;
+    if (this.person && this.person.hurt) this.person.hurt(big); this.flash = red ? 0.3 : 0.12; this.flashMax = this.flash; this.flashRed = red;
   }
   guard(on) {
     if (on) {
@@ -284,7 +285,7 @@ export class Fighter {
     } else if (this.shot === this.actions.Mx_Block) this.release(0.12);
   }
   // `push`: which way and how hard the last blow threw the body (world metres a second, push.lift = upwards share).
-  ko(push) { if (this.motion) { this.motion.knockout(push || new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)).multiplyScalar(1.6)); return; } this.oneShot('Mx_KnockedOut', { from: 0, speed: 1.1, clamp: true, fade: 0.06 }); }
+  ko(push, style) { if (this.person && this.person.out) this.person.out(); if (this.motion) { this.motion.knockout(push || new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)).multiplyScalar(1.6), style); return; } this.oneShot('Mx_KnockedOut', { from: 0, speed: 1.1, clamp: true, fade: 0.06 }); }
   victory() { this.oneShot('Mx_Victory', { from: 0, speed: 1, clamp: true, fade: 0.25 }); }
   face(yaw, instant = false) { this.targetYaw = yaw; if (instant) { this.yaw = yaw; this.root.rotation.y = yaw; } }
   update(dt) {
@@ -300,6 +301,7 @@ export class Fighter {
     this.yaw += Math.abs(d) < step ? d : Math.sign(d) * step;
     this.root.rotation.y = this.yaw;
     if (this.motion) this.motion.update(dt);
+    if (this.person && this.person.update) this.person.update(dt);
     this.placeGun();
     if (this.flash > 0) {
       this.flash -= dt;
@@ -378,8 +380,7 @@ export async function makeFighter(name, opts = {}) {
     return f;
   }
   if (isPerson(name)) {
-    const [g, pictures] = await Promise.all([loadGLB(BODY_URL(name)), loadPictures(name), ...gear]);
-    g.userData.person = name;
+    const [g, pictures] = await Promise.all([loadPerson(name, loadGLB), loadPictures(name), ...gear]);
     const f = new Fighter(g, { ...opts, pictures, gloved: true });
     if (opts.gun && opts.gunOn) f.holdGun(opts.gun);
     return f;
@@ -390,6 +391,14 @@ export async function makeFighter(name, opts = {}) {
   return f;
 }
 
+// The next picture is on the screen when this comes back.
+const painted = () => new Promise((r) => { const t = setTimeout(r, 120); requestAnimationFrame(() => setTimeout(() => { clearTimeout(t); r(); }, 0)); });
+// The standing pictures of the character screen, small enough to have them all at hand.
+const stands = new Map();
+export function loadStand(name) {
+  if (!stands.has(name)) stands.set(name, fetchPicture(`./img/hero/stand/${name}.webp`).then((t) => { t.colorSpace = THREE.SRGBColorSpace; t.flipY = false; const uv = t; uv.repeat.y = -1; uv.offset.y = 1; renderer.initTexture(t); return t; }).catch((e) => { stands.delete(name); throw e; }));
+  return stands.get(name);
+}
 // ---------- showcase (lobby, result, character) ----------
 export class Showcase {
   constructor() {
@@ -410,14 +419,27 @@ export class Showcase {
     this.fighter = null; this.group = []; this.kept = new Map(); this.frame = 'lobby'; this.camPos = new THREE.Vector3(); this.look = new THREE.Vector3(); this.toPos = new THREE.Vector3(); this.toLook = new THREE.Vector3();
     this.t = 0;
   }
-  // The fighters shown here are kept for a while: going back to one, or changing only its look, takes no loading at all.
-  async setFighter(name, opts) {
+  // Going back to one of the last fighters, or changing only the look, takes no loading at all.
+  // `now`: a new fighter is on the stage at once as a picture (img/hero/stand) and the living one takes its place when ready.
+  async setFighter(name, opts, now = false) {
     const { kit, paint, head, robe, trim, band, robeOn, ...body } = opts, key = name + JSON.stringify(body), kept = this.kept.get(key);
-    if (!kept) return this.setGroup([{ name, opts, key }]);
+    if (!kept) {
+      if (!now) return this.setGroup([{ name, opts, key }]);
+      const turn = this.turn = (this.turn || 0) + 1;
+      if (await this.poster(name, turn)) { for (const f of this.group) f.root.visible = false; await painted(); }
+      if (turn !== this.turn) return this.fighter; // tapped on: nothing heavy was begun yet
+      const wait = this.ready(name, opts); await wait;
+      if (turn !== this.turn) return this.fighter;
+      if (!this.kept.has(key)) return this.setGroup([{ name, opts, key }]);
+      return this.setFighter(name, opts);
+    }
     this.turn = (this.turn || 0) + 1;
     kept.wearLook({ kit: null, paint: null, head: null, robe: null, band: null, robeOn: false, ...opts });
+    kept.root.visible = true;
     if (this.fighter !== kept || this.group.length > 1) this.stand([kept], [{ name, opts }]);
     this.kept.delete(key); this.kept.set(key, kept); // the newest stays longest
+    this.trim();
+    if (this.card && this.card.visible) this.fade = 1;
     return kept;
   }
   // One fighter in the middle, or a leader with two behind him.
@@ -426,24 +448,43 @@ export class Showcase {
     const made = await Promise.all(list.map((l) => makeFighter(l.name, l.opts)));
     if (turn !== this.turn) { made.forEach((f) => f.dispose()); return this.fighter; } // a newer picture was asked for
     if (list[0].key) this.kept.set(list[0].key, made[0]);
-    this.stand(made, list);
-    for (const [k, f] of this.kept) { if (this.kept.size <= 7) break; if (f !== this.fighter) { this.kept.delete(k); f.dispose(); } }
+    this.stand(made, list); this.trim();
+    if (this.card && this.card.visible) this.fade = 1;
     return this.fighter;
+  }
+  // At most five built fighters stay: the shown one and the last four.
+  trim() { for (const [k, f] of this.kept) { if (this.kept.size <= 5) break; if (!this.group.includes(f)) { this.kept.delete(k); f.dispose(); } } }
+  // The standing picture, drawn beforehand by this very stage: 1.8 wide, 2.4 high, the floor at a twelfth.
+  async poster(name, turn) {
+    const t = await loadStand(name).catch(() => null);
+    if (!t || turn !== this.turn) return !!t;
+    if (!this.card) {
+      this.card = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 2.4), new THREE.MeshBasicMaterial({ transparent: true, depthTest: false, depthWrite: false, toneMapped: false }));
+      this.card.position.set(0, 1, 0); this.card.rotation.y = Math.PI; this.card.renderOrder = 20; this.scene.add(this.card);
+    }
+    const m = this.card.material; if (!m.map) m.needsUpdate = true;
+    m.map = t; m.opacity = 1; this.card.visible = true; this.fade = 0;
+    return true;
   }
   // Builds a fighter for later and shows it to the graphics card once, out of sight.
   async ready(name, opts) {
     const { kit, paint, head, robe, trim, band, robeOn, ...body } = opts, key = name + JSON.stringify(body);
     if (this.kept.has(key)) return;
-    const f = await makeFighter(name, opts);
-    if (this.kept.has(key)) { f.dispose(); return; }
-    this.kept.set(key, f);
-    f.setBase(opts.pose || 'Mx_Idle', 1); f.update(0);
-    this.scene.add(f.root); f.root.visible = false; await renderer.compileAsync(f.root, this.camera, this.scene).catch(() => {});
-    for (const m of f.mats) for (const t of [m.map, m.normalMap]) if (t && !t.isRenderTargetTexture) renderer.initTexture(t);
-    f.root.visible = true; if (f !== this.fighter) f.root.removeFromParent();
+    this.coming = this.coming || new Map();
+    if (this.coming.has(key)) return this.coming.get(key);
+    const job = (async () => {
+      const f = await makeFighter(name, opts);
+      f.setBase(opts.pose || 'Mx_Idle', 1); f.update(0);
+      this.scene.add(f.root); f.root.visible = false; const wait = renderer.compileAsync(f.root, this.camera, this.scene).catch(() => {}); f.root.removeFromParent(); await wait;
+      for (const m of f.mats) for (const t of [m.map, m.normalMap]) if (t && !t.isRenderTargetTexture && !renderer.properties.get(t).__webglInit) { renderer.initTexture(t); await painted(); }
+      f.root.visible = true;
+      if (this.kept.has(key)) f.dispose(); else { const last = [...this.kept.entries()].pop(); if (last && this.group.includes(last[1])) { this.kept.delete(last[0]); this.kept.set(key, f); this.kept.set(last[0], last[1]); } else this.kept.set(key, f); this.trim(); }
+    })().finally(() => this.coming.delete(key));
+    this.coming.set(key, job); return job;
   }
   stand(made, list) {
     const kept = new Set(this.kept.values());
+    for (const f of made) f.root.visible = true;
     for (const f of this.group) if (!made.includes(f)) { if (kept.has(f)) f.root.removeFromParent(); else f.dispose(); }
     this.group = made; this.fighter = made[0];
     made.forEach((f, i) => {
@@ -488,6 +529,7 @@ export class Showcase {
     const sway = Math.sin(this.t * 0.4) * 0.06;
     this.camera.position.set(this.camPos.x + sway, this.camPos.y, this.camPos.z);
     this.camera.lookAt(this.look);
+    if (this.fade > 0) { this.fade -= dt / 0.18; this.card.material.opacity = Math.max(0, this.fade); if (this.fade <= 0) this.card.visible = false; }
     for (const f of this.group) f.update(dt);
   }
 }
@@ -556,11 +598,24 @@ export async function loadRingAssets() {
 function firstGeo(obj) { let g = null; obj.traverse((o) => { if (o.isMesh && !g) g = o.geometry; }); return g; }
 
 // A corner post or rope right in front of the camera melts away instead of covering the fight.
+export const fadeFrom = { value: 3 }; // metres from the camera; the finishers film from inside the ring and set it to 0
 function nearFade(mat) {
   mat.onBeforeCompile = (sh) => {
-    sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
-      if ((length(vViewPosition) - 3.0) / 1.2 < fract(52.98 * fract(dot(gl_FragCoord.xy, vec2(0.0671, 0.00584))))) discard;`);
+    sh.uniforms.fadeFrom = fadeFrom;
+    sh.fragmentShader = 'uniform float fadeFrom;\n' + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+      if ((length(vViewPosition) - fadeFrom) / 1.2 < fract(52.98 * fract(dot(gl_FragCoord.xy, vec2(0.0671, 0.00584))))) discard;`);
   };
+}
+// Ropes give where a body leans on them. bend: x, z of the body, y its height, w unused; give: which way and how far (metres).
+function ropeBend(mat, bend, give) {
+  const fade = mat.onBeforeCompile;
+  mat.onBeforeCompile = (sh) => {
+    fade(sh); sh.uniforms.bend = bend; sh.uniforms.give = give;
+    sh.vertexShader = 'uniform vec3 bend;uniform vec2 give;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      { vec2 d = position.xz - bend.xz; float along = dot(d, d) - pow(dot(d, normalize(give + vec2(1e-5, 0.0))), 2.0), same = 1.0 - smoothstep(0.5, 1.4, abs(dot(d, normalize(give + vec2(1e-5, 0.0)))));
+        transformed.xz += give * same * exp(-along * 0.42) * (1.0 - 0.45 * min(1.0, abs(position.y - bend.y))); }`);
+  };
+  mat.customProgramCacheKey = () => 'rope';
 }
 // A small picture of a fighter's face for the fight's health bar.
 export function facePicture(fighter, size = 128) {
@@ -588,6 +643,7 @@ export class Ring {
     this.built = false;
     this.screenCanvas = document.createElement('canvas'); this.screenCanvas.width = 1024; this.screenCanvas.height = 548;
     this.screenTex = new THREE.CanvasTexture(this.screenCanvas); this.screenTex.colorSpace = THREE.SRGBColorSpace;
+    this.ropeAt = { value: new THREE.Vector3() }; this.ropeGive = { value: new THREE.Vector2() }; // where a body leans on the ropes, and how far they give
     // What the camera does with the picture: soft from a little behind the fight, a glow and a warm and cool grade.
     this.look = { near: 9, far: 20, soft: 0.72, glow: 0.55, mood: [1, 1, 1, 1], hurt: 0 };
   }
@@ -636,6 +692,7 @@ export class Ring {
           normalMap: mapKind === 'fabric' ? fabricN : mapKind === 'leather' ? leatherN : metalN, normalScale: new THREE.Vector2(0.9, 0.9) });
       }
       if (mat.isMeshStandardMaterial) nearFade(mat);
+      if (/Ring_(Rope|Strap)/.test(name)) ropeBend(mat, this.ropeAt, this.ropeGive);
       const m = new THREE.Mesh(geo, mat);
       m.castShadow = /Ring_(Post|Rope|Pad|Strap)/.test(name);
       m.receiveShadow = true;

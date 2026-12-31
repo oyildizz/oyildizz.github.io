@@ -450,8 +450,10 @@ export class GymRoom {
     this.frame(kind, side);
     if (this.station === kind) return;
     this.stopDrill();
-    this.station = kind;
     const s = STATIONS[kind];
+    // Fresh in the room the fighter is already a step from the station, never still on the way from the door.
+    if (!this.station && side) this.fighter.root.position.set(s.pos[0] + (kind === 'target' ? -0.9 : 0.9), 0, s.pos[1] - 0.5);
+    this.station = kind;
     this.walk = { to: new THREE.Vector2(s.pos[0], s.pos[1]), yaw: s.yaw };
     this.fighter.release(0.1);
     this.fighter.setBase('Jog_Fwd_Loop', 1.1, 0.15);

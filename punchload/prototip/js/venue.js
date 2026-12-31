@@ -206,11 +206,11 @@ export class Hall {
     const n = 120, r = rng(12), p = new Float32Array(n * 3), s = new Float32Array(n * 2);
     for (let i = 0; i < n; i++) { const row = i % 5, y = 1.05 + row * 0.72, far = 9.5 + row * 1.25, u = r(); if (i % 3) p.set([-17 + 34 * u, y, far], i * 3); else p.set([(i % 2 ? 1 : -1) * (far + 4.3), y, -4 + 16 * u], i * 3); s.set([r(), i % 3 === 1 ? 1 : 0], i * 2); }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('seed', new THREE.BufferAttribute(s, 2));
-    const m = new THREE.Points(g, new THREE.ShaderMaterial({ uniforms: { time: this.time, scale: this.scale, party: this.party }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-      vertexShader: `attribute vec2 seed;uniform float time;uniform float scale;uniform float party;varying float vA;
-        void main() { vec4 p = modelViewMatrix * vec4(position, 1.0); float tick = floor(time * 9.0 + seed.x * 7.0), h = fract(sin(tick * 12.9 + seed.x * 311.7) * 4375.5);
-          float flash = step(1.0 - 0.012 - 0.05 * party * party, h) * (1.0 - seed.y); vA = seed.y * (0.55 + 0.45 * party) + flash * 9.0;
-          gl_PointSize = scale * (seed.y > 0.5 ? 0.11 : 0.24) / -p.z; gl_Position = projectionMatrix * p; }`,
+    const m = new THREE.Points(g, new THREE.ShaderMaterial({ uniforms: { time: this.time, scale: this.scale, party: this.party, lit: this.lit = { value: 0 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      vertexShader: `attribute vec2 seed;uniform float time;uniform float scale;uniform float party;uniform float lit;varying float vA; // lit: share of the stands that hold a phone light up
+        void main() { vec4 p = modelViewMatrix * vec4(position + vec3(sin(time * 1.6 + seed.x * 9.0) * 0.12 * lit, 0.0, 0.0), 1.0); float up = step(seed.x + 0.001, lit), tick = floor(time * 9.0 + seed.x * 7.0), h = fract(sin(tick * 12.9 + seed.x * 311.7) * 4375.5);
+          float flash = step(1.0 - 0.012 - 0.05 * party * party, h) * (1.0 - seed.y); vA = seed.y * (0.55 + 0.45 * party) + flash * 9.0 + up * 5.0;
+          gl_PointSize = scale * (seed.y > 0.5 || up > 0.5 ? 0.13 : 0.24) / -p.z; gl_Position = projectionMatrix * p; }`,
       fragmentShader: 'varying float vA;void main() { float d = length(gl_PointCoord - 0.5) * 2.0; gl_FragColor = vec4(vec3(0.86, 0.92, 1.0) * vA * smoothstep(1.0, 0.2, d), 1.0); }' }));
     m.frustumCulled = false; this.scene.add(m);
   }
