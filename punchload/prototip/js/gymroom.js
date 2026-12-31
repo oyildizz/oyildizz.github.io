@@ -519,6 +519,7 @@ export class GymRoom {
   setWeights(fill) { this.weightFill = fill; }
   activate(update) {
     view.scene = this.scene; view.camera = this.camera; view.visible = true;
+    const d = this.camPos.distanceTo(this.look); view.look = this.film = { near: d + 1.2, far: d + 7, soft: 0.6, glow: 0.16, mood: [1.02, 1, 0.98, 1], hurt: 0 };
     this.camera.aspect = aspect(); this.camera.updateProjectionMatrix();
     renderer.setClearColor(0x050506, 1);
     view.update = (dt, rdt) => { this.update(dt); if (update) update(dt, rdt); };

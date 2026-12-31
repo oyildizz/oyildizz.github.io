@@ -9,6 +9,8 @@ import { Motion } from './motion.js';
 import { applyBuild } from './builds.js';
 import { Person, isPerson, loadPictures } from './people.js';
 import { Original, isOriginal, loadMaps, ORIGINALS } from './originals.js';
+import { Cinema } from './cinema.js';
+import { Canvas, Hall, hallLight, fanMaterial, Bits, Streak } from './venue.js';
 export { ORIGINALS };
 export { PEOPLE, KIT_COLORS } from './people.js';
 
@@ -21,10 +23,27 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap; // soft edges by each light's radius
 renderer.setClearColor(0x000000, 0);
 let pixelCap = 2;
 export function setQuality(low) { pixelCap = low ? 1.25 : 2; resize(); }
+const cinema = new Cinema(renderer);
+const wish = new URLSearchParams(location.search).get('film'), keepFilm = wish === '1'; // ?film=1 keeps it on a slow computer, ?film=0 shows the plain picture
+let film = cinema.can && wish !== '0'; // off on a phone that can't keep up
+export const filmOn = () => film;
+// The first films are looked at: a phone whose graphics chip answers with an error or a black picture gets the plain one.
+let proofs = 3;
+function filmFails() {
+  const gl = renderer.getContext(), w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, px = new Uint8Array(4); let lit = 0;
+  for (let i = 0; i < 12; i++) { gl.readPixels(Math.floor(w * (0.1 + 0.27 * (i % 4))), Math.floor(h * (0.15 + 0.3 * (i >> 2))), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); if (px[0] + px[1] + px[2] > 14) lit++; }
+  return gl.getError() !== 0 || lit < 2;
+}
+function draw(scene, camera, look, dt) {
+  if (!look || !film) { renderer.render(scene, camera); return; }
+  if (proofs === 3) for (let i = 0; i < 8 && renderer.getContext().getError(); i++); // old errors are not the film's
+  cinema.render(scene, camera, look, dt);
+  if (proofs > 0) { proofs--; if (filmFails()) { film = false; cinema.dispose(); renderer.setRenderTarget(null); renderer.render(scene, camera); } }
+}
 export function resize() {
   const w = viewW(), h = viewH();
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, pixelCap));
@@ -34,7 +53,8 @@ export function resize() {
 }
 
 // The current view: a scene, a camera and an update callback. Screens switch views.
-export const view = { scene: null, camera: null, update: null, visible: true };
+// `look`: what cinema.js does with the picture; null draws it plain (the menus, which lie over a page).
+export const view = { scene: null, camera: null, update: null, visible: true, look: null };
 const clock = new THREE.Clock();
 let slow = 1, slowUntil = 0;
 export function slowMo(scale, seconds) { slow = scale; slowUntil = performance.now() + seconds * 1000; }
@@ -45,9 +65,9 @@ function loop() {
   if (performance.now() > slowUntil) slow = 1;
   const gdt = dt * slow;
   frames++; fpsT += dt;
-  if (fpsT > 2) { const fps = frames / fpsT; frames = 0; fpsT = 0; if (fps < 38 && pixelCap > 1.25) { lowFps++; if (lowFps >= 2) setQuality(true); } }
+  if (fpsT > 2) { const fps = frames / fpsT; frames = 0; fpsT = 0; if (fps < 38 && document.visibilityState === 'visible') { lowFps++; if (lowFps >= 2) { lowFps = 0; if (pixelCap > 1.5) { pixelCap = 1.5; resize(); } else if (film && !keepFilm) { film = false; cinema.dispose(); } else if (pixelCap > 1.25) setQuality(true); } } else lowFps = 0; }
   if (view.update) view.update(gdt, dt);
-  if (view.scene && view.camera && view.visible) renderer.render(view.scene, view.camera);
+  if (view.scene && view.camera && view.visible) draw(view.scene, view.camera, view.look, dt);
   else renderer.clear();
 }
 window.addEventListener('resize', resize);
@@ -457,7 +477,7 @@ export class Showcase {
     if (!glide) { this.camPos.copy(P); this.look.copy(L); }
   }
   activate() {
-    view.scene = this.scene; view.camera = this.camera; view.visible = true;
+    view.scene = this.scene; view.camera = this.camera; view.visible = true; view.look = null;
     this.camera.aspect = aspect(); this.camera.updateProjectionMatrix();
     renderer.setClearColor(0x000000, 0);
     view.update = (dt) => this.update(dt);
@@ -473,9 +493,9 @@ export class Showcase {
 }
 
 // Draws a scene once out of sight, so its shaders and pictures are ready before the player sees it.
-export function drawHidden(scene, camera) {
+export function drawHidden(scene, camera, look = null) {
   canvas.style.visibility = 'hidden';
-  renderer.render(scene, camera); renderer.clear();
+  draw(scene, camera, look, 0); renderer.clear();
   requestAnimationFrame(() => { canvas.style.visibility = ''; });
 }
 
@@ -510,7 +530,7 @@ export class FaceOff {
       f.root.position.set(at[i][0], 0, at[i][1]); f.face(Math.PI + at[i][2], true); f.update(0.01);
     });
     this.base = this.all.map((f) => f.root.position.x);
-    view.scene = this.scene; view.camera = this.camera; view.visible = true;
+    view.scene = this.scene; view.camera = this.camera; view.visible = true; view.look = null;
     this.camera.aspect = aspect(); this.camera.updateProjectionMatrix();
     renderer.setClearColor(0x000000, 0);
   }
@@ -524,10 +544,12 @@ export class FaceOff {
   leave() { this.all.forEach((f, i) => { if (this.home[i]) this.home[i].add(f.root); else f.dispose(); }); this.all = null; }
 }
 
+const ringPictures = () => ({ print: loadTex('./img/ringfloor.jpg'), fabric: loadTex('./img/Fabric082A_c.jpg', true, 3), leather: loadTex('./img/Leather025_c.jpg', true, 2), metal: loadTex('./img/Metal049A_c.jpg', true, 2),
+  fabricN: loadTex('./img/Fabric082A_n.jpg', false, 3), leatherN: loadTex('./img/Leather025_n.jpg', false, 2), metalN: loadTex('./img/Metal049A_n.jpg', false, 2) });
 export async function loadRingAssets() {
   const parts = RING_PARTS.map((p) => loadOBJ(`./models/ring/${p[0]}.obj`));
   const fans = FANS.map((f) => loadOBJ(`./models/crowd/${f}.obj`));
-  const tex = [loadTex('./img/ringfloor.jpg'), loadTex('./img/Fabric082A_c.jpg', true, 3), loadTex('./img/Leather025_c.jpg', true, 2), loadTex('./img/Metal049A_c.jpg', true, 2)];
+  const tex = Object.values(ringPictures());
   await Promise.all([...parts, ...fans, ...tex]);
 }
 
@@ -566,61 +588,56 @@ export class Ring {
     this.built = false;
     this.screenCanvas = document.createElement('canvas'); this.screenCanvas.width = 1024; this.screenCanvas.height = 548;
     this.screenTex = new THREE.CanvasTexture(this.screenCanvas); this.screenTex.colorSpace = THREE.SRGBColorSpace;
-    this.fans = [];
+    // What the camera does with the picture: soft from a little behind the fight, a glow and a warm and cool grade.
+    this.look = { near: 9, far: 20, soft: 0.72, glow: 0.55, mood: [1, 1, 1, 1], hurt: 0 };
   }
   async build() {
     if (this.built) return;
     const s = this.scene;
     s.add(new THREE.HemisphereLight(0xb8c0ff, 0x14080a, 0.35));
-    const sun = new THREE.DirectionalLight(0xffffff, 2.2);
-    sun.position.set(-3, 14, -6); sun.target.position.set(0, 0, 0); sun.castShadow = true;
-    sun.shadow.mapSize.set(1024, 1024);
-    const sc = sun.shadow.camera; sc.left = -13; sc.right = 13; sc.top = 9; sc.bottom = -9; sc.near = 2; sc.far = 30;
-    sun.shadow.bias = -0.0006;
+    const sun = this.sun = new THREE.DirectionalLight(0xFFF4E6, 2.7);
+    sun.position.set(-3, 14, -6); sun.castShadow = true;
+    // The shadow picture follows the fight, so it can be small and fine with a soft edge.
+    sun.shadow.mapSize.set(1536, 1536); sun.shadow.radius = 3.2;
+    const sc = sun.shadow.camera; sc.left = -6.5; sc.right = 6.5; sc.top = 6.5; sc.bottom = -6.5; sc.near = 2; sc.far = 26;
+    sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.015;
     s.add(sun, sun.target);
     for (const [x, z, c, i] of [[-8, -5, 0xffffff, 38], [8, -5, 0xffffff, 38], [-8, 5, 0xfff2e0, 30], [8, 5, 0xfff2e0, 30]]) {
-      const l = new THREE.SpotLight(c, i * 6, 30, Math.PI / 4.2, 0.55, 1.4);
+      const l = new THREE.SpotLight(c, i * 2.3, 30, Math.PI / 4.2, 0.55, 1.4);
       l.position.set(x, 11, z); l.target.position.set(x * 0.3, 0, z * 0.3); s.add(l, l.target);
     }
     // Light from the far side: draws the edge of the bodies against the dark hall.
-    const rim = new THREE.DirectionalLight(0xA9C4FF, 1.9); rim.position.set(5, 6, 12); s.add(rim);
+    const rim = new THREE.DirectionalLight(0xA9C4FF, 1.5); rim.position.set(5, 6, 12); s.add(rim);
     const rim2 = new THREE.DirectionalLight(0xFF6A5A, 0.9); rim2.position.set(-9, 4, 8); s.add(rim2);
     const red = new THREE.PointLight(0xff2020, 60, 30, 1.6); red.position.set(14, 5, 10); s.add(red);
     const red2 = new THREE.PointLight(0xff2020, 60, 30, 1.6); red2.position.set(-14, 5, 10); s.add(red2);
-    const [print, fabric, leather, metal] = await Promise.all([loadTex('./img/ringfloor.jpg'), loadTex('./img/Fabric082A_c.jpg', true, 3), loadTex('./img/Leather025_c.jpg', true, 2), loadTex('./img/Metal049A_c.jpg', true, 2)]);
+    const pics = ringPictures(), [print, fabric, leather, metal, fabricN, leatherN, metalN] = await Promise.all([pics.print, pics.fabric, pics.leather, pics.metal, pics.fabricN, pics.leatherN, pics.metalN]);
+    const env = s.environment = hallLight(renderer); s.environmentIntensity = 0.32;
+    const hallAll = this.hall = new Hall(s, metal); this.bits = new Bits(s, hallAll); this.streaks = [new Streak(s), new Streak(s), new Streak(s)];
     for (const [name, kind, mapKind] of RING_PARTS) {
       const obj = await loadOBJ(`./models/ring/${name}.obj`);
       const geo = firstGeo(obj);
       if (!geo) continue;
       let mat;
       if (kind === 'canvas') {
-        mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, metalness: 0 });
-        if (print) {
-          // RingPrint covers x and z in +-(11.35+0.32) and +-(6.85+0.32).
-          const g2 = geo.clone(); const p = g2.attributes.position; const uv = new Float32Array(p.count * 2);
-          const hw = 11.67, hd = 7.17;
-          for (let i = 0; i < p.count; i++) { uv[i * 2] = 0.5 - p.getX(i) / (2 * hw); uv[i * 2 + 1] = 0.5 + p.getZ(i) / (2 * hd); }
-          g2.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-          mat.map = print; mat.color.setHex(0x84848E);
-          const m = new THREE.Mesh(g2, mat); m.receiveShadow = true; s.add(m);
-          continue;
-        }
-        mat.color.setHex(0x2E3A50);
+        this.canvas = new Canvas(print, fabric, fabricN); s.add(this.canvas.mesh, this.canvas.drops);
+        continue;
       } else if (kind === 'neon') {
-        mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(PAL.action).multiplyScalar(1.6) });
+        mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(PAL.action).multiplyScalar(2.2) });
       } else if (kind === 'screen') {
         // The file's picture coordinates are metres; each of the two screens shows the whole picture.
         const p = geo.attributes.position, uv = new Float32Array(p.count * 2);
         for (let i = 0; i < p.count; i++) { const x = p.getX(i); uv[i * 2] = ((x > 0 ? 15.82 : -12.45) - x) / 3.37; uv[i * 2 + 1] = (p.getY(i) - 2.8) / 2.2; }
         geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-        mat = new THREE.MeshBasicMaterial({ map: this.screenTex, color: 0xffffff, side: THREE.DoubleSide, fog: false });
+        mat = new THREE.MeshBasicMaterial({ map: this.screenTex, color: new THREE.Color(1.35, 1.35, 1.35), side: THREE.DoubleSide, fog: false });
       } else {
         const map = mapKind === 'fabric' ? fabric : mapKind === 'leather' ? leather : metal;
-        mat = new THREE.MeshStandardMaterial({ color: kind, map: map || null, roughness: mapKind === 'metal' ? 0.35 : 0.7, metalness: mapKind === 'metal' ? 0.8 : 0 });
+        mat = new THREE.MeshStandardMaterial({ color: kind, map: map || null, roughness: mapKind === 'metal' ? 0.32 : mapKind === 'leather' ? 0.42 : 0.8, metalness: mapKind === 'metal' ? 0.85 : 0,
+          normalMap: mapKind === 'fabric' ? fabricN : mapKind === 'leather' ? leatherN : metalN, normalScale: new THREE.Vector2(0.9, 0.9) });
       }
       if (mat.isMeshStandardMaterial) nearFade(mat);
       const m = new THREE.Mesh(geo, mat);
-      m.castShadow = name.startsWith('Ring_Post') || name.startsWith('Ring_Rope');
+      m.castShadow = /Ring_(Post|Rope|Pad|Strap)/.test(name);
       m.receiveShadow = true;
       s.add(m);
     }
@@ -638,7 +655,6 @@ export class Ring {
     let gr = mg.createLinearGradient(0, 0, 0, 64); gr.addColorStop(0, '#C9D6F4'); gr.addColorStop(0.22, '#6A7086'); gr.addColorStop(0.55, '#2C2A35'); gr.addColorStop(1, '#120D12'); mg.fillStyle = gr; mg.fillRect(0, 0, 64, 64);
     gr = mg.createRadialGradient(4, 40, 2, 4, 40, 34); gr.addColorStop(0, 'rgba(225,50,45,.75)'); gr.addColorStop(1, 'rgba(225,50,45,0)'); mg.fillStyle = gr; mg.fillRect(0, 0, 64, 64);
     const matcap = new THREE.CanvasTexture(mc); matcap.colorSpace = THREE.SRGBColorSpace;
-    this.haze();
     // The steps they stand on.
     const step = new THREE.MeshBasicMaterial({ color: 0x0E0D13 }), edge = new THREE.MeshBasicMaterial({ color: 0x2A2430 });
     for (let row = 1; row < 5; row++) {
@@ -647,48 +663,26 @@ export class Ring {
       put(36, 0.72, 1.25, 0, y - 0.36, a + 0.62, step); put(36, 0.04, 0.05, 0, y, a, edge);
       for (const k of [-1, 1]) { put(1.25, 0.72, 19, k * (a + 5.05), y - 0.36, 4.5, step); put(0.05, 0.04, 19, k * (a + 4.42), y, 4.5, edge); }
     }
-    const byPose = FANS.map(() => []);
-    let k = 0;
-    for (const st of seats) { byPose[(k * 5 + (k >> 2)) % FANS.length].push(st); k++; }
-    const tops = [0x8C8C9A, 0x605D74, 0x93474E, 0x5E7494, 0xA2A2AE, 0xA84F4C, 0x687E8A, 0x807D64];
+    // Two poses share their seats and take turns (venue.js), so the stands clap, jump and pump their fists.
+    const ACTS = [['Fan_Stand'], ['Fan_ClapOpen', 'Fan_ClapShut', 2.6], ['Fan_CheerA', 'Fan_CheerB', 1.2], ['Fan_PumpUp', 'Fan_PumpDown', 1.7], ['Fan_Phone'], ['Fan_ClapOpen', 'Fan_ClapShut', 3.1]];
+    const byAct = ACTS.map(() => []);
+    seats.forEach((st, k) => byAct[(k * 5 + (k >> 2)) % ACTS.length].push(st));
+    const tops = [0xC4C4D6, 0x8A86A6, 0xD0646E, 0x86A4D0, 0xE0E0F0, 0xEC706C, 0x94B2C4, 0xB4B08E];
     const col = new THREE.Color(), m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), sc3 = new THREE.Vector3(1, 1, 1);
-    for (let i = 0; i < FANS.length; i++) {
-      const geo = firstGeo(await loadOBJ(`./models/crowd/${FANS[i]}.obj`));
-      if (!geo || !byPose[i].length) continue;
-      const mat = new THREE.MeshMatcapMaterial({ matcap, fog: true });
-      const inst = new THREE.InstancedMesh(geo, mat, byPose[i].length);
-      byPose[i].forEach((st, j) => {
+    for (let i = 0; i < ACTS.length; i++) for (const n of [0, 1]) {
+      if (typeof ACTS[i][n] !== 'string') continue;
+      const geo = firstGeo(await loadOBJ(`./models/crowd/${ACTS[i][n]}.obj`)), here = byAct[i];
+      if (!geo || !here.length) continue;
+      const inst = new THREE.InstancedMesh(geo, fanMaterial(matcap, hallAll, ACTS[i][2] || 0, n === 0), here.length);
+      here.forEach((st, j) => {
         e.set(0, st[3] + (Math.sin(j * 7.3) * 0.25), 0); q.setFromEuler(e);
         const s1 = 0.92 + ((j * 37) % 10) / 60; sc3.set(s1, s1, s1);
         m4.compose(new THREE.Vector3(st[0], st[1], st[2]), q, sc3); inst.setMatrixAt(j, m4);
         col.setHex(tops[(i * 3 + j) % tops.length]); inst.setColorAt(j, col);
       });
-      inst.instanceMatrix.needsUpdate = true; if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-      s.add(inst); this.fans.push(inst);
+      s.add(inst);
     }
     this.built = true;
-  }
-  // The dark of the hall: a glow above the heads, beams through the smoke and phones held up in the stands.
-  haze() {
-    const s = this.scene, c = document.createElement('canvas'); c.width = 8; c.height = 128; const g = c.getContext('2d');
-    const gr = g.createLinearGradient(0, 128, 0, 0); gr.addColorStop(0, '#2A0F14'); gr.addColorStop(0.3, '#1D1420'); gr.addColorStop(0.65, '#0D0D15'); gr.addColorStop(1, '#07070A'); g.fillStyle = gr; g.fillRect(0, 0, 8, 128);
-    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
-    const wall = new THREE.Mesh(new THREE.CylinderGeometry(27, 27, 15, 40, 1, true), new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, fog: false })); wall.position.y = 6.5; s.add(wall);
-    const b = document.createElement('canvas'); b.width = 64; b.height = 128; const h = b.getContext('2d');
-    for (let x = 0; x < 64; x++) { const e = Math.sin(Math.PI * x / 63) ** 2, l = h.createLinearGradient(0, 0, 0, 128); l.addColorStop(0, `rgba(255,255,255,${0.55 * e})`); l.addColorStop(1, 'rgba(255,255,255,0)'); h.fillStyle = l; h.fillRect(x, 0, 1, 128); }
-    const bt = new THREE.CanvasTexture(b); this.beams = [];
-    const shape = new THREE.PlaneGeometry(1, 1, 1, 1), p = shape.attributes.position; // narrow at the lamp, wide below
-    p.setX(0, -0.12); p.setX(1, 0.12);
-    shape.translate(0, -0.5, 0);
-    [[-13, 0xBFD0FF], [-8, 0xFF5A50], [-3, 0xBFD0FF], [3, 0xBFD0FF], [8, 0xFF5A50], [13, 0xBFD0FF]].forEach(([x, col], i) => {
-      const m = new THREE.Mesh(shape, new THREE.MeshBasicMaterial({ map: bt, color: col, transparent: true, opacity: 0.32, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, side: THREE.DoubleSide }));
-      m.position.set(x, 11, 17); m.scale.set(5, 14, 1); m.rotation.z = -x * 0.03; m.userData.a = i * 1.7; m.userData.z = m.rotation.z; s.add(m); this.beams.push(m);
-      const lamp = new THREE.Mesh(new THREE.CircleGeometry(0.28, 14), new THREE.MeshBasicMaterial({ color: new THREE.Color(col).multiplyScalar(1.5), fog: false, side: THREE.DoubleSide })); lamp.position.set(x, 11, 16.9); s.add(lamp);
-    });
-    const n = 46, pos = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) { const row = i % 5, side = i % 3; const y = 1.15 + row * 0.72, far = 9.5 + row * 1.25, u = ((i * 61) % 97) / 97; if (side) pos.set([-16 + 32 * u, y, far], i * 3); else pos.set([(i % 2 ? 1 : -1) * (far + 4.3), y, -4 + 16 * u], i * 3); }
-    const pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    this.phones = new THREE.Points(pg, new THREE.PointsMaterial({ color: 0xE6EEFF, size: 0.13, transparent: true, opacity: 0.8, fog: false })); s.add(this.phones);
   }
   setScreens(title, name) {
     const c = this.screenCanvas.getContext('2d');
@@ -701,18 +695,16 @@ export class Ring {
     this.screenTex.needsUpdate = true;
   }
   activate(update) {
-    view.scene = this.scene; view.camera = this.camera; view.visible = true;
+    view.scene = this.scene; view.camera = this.camera; view.visible = true; view.look = this.look;
     this.camera.aspect = aspect(); this.camera.updateProjectionMatrix();
     this.ground();
     view.update = update;
   }
   ground() { renderer.setClearColor(0x07070A, 1); }
+  follow(x, z) { const g = 13 / 1536, X = Math.round(x / g) * g, Z = Math.round(z / g) * g; this.sun.target.position.set(X, 0, Z); this.sun.position.set(X - 3, 14, Z - 6); }
+  setCity(city, words) {  this.hall.setCity(city || 0); this.hall.setWords(words); this.canvas.dry(); }
   crowdBounce(t, excite) {
-    if (this.beams) { for (let i = 0; i < this.beams.length; i++) { const b = this.beams[i]; b.rotation.z = b.userData.z + Math.sin(t * 0.35 + b.userData.a) * 0.22; } this.phones.material.opacity = 0.35 + 0.5 * Math.min(1, excite); }
-    for (let i = 0; i < this.fans.length; i++) {
-      const f = this.fans[i];
-      f.position.y = Math.max(0, Math.sin(t * (6 + i) + i)) * 0.05 * (0.4 + excite);
-    }
+    this.hall.update(t, excite, renderer.domElement.height);
   }
 }
 
